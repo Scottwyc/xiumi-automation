@@ -1,0 +1,36 @@
+{
+  "name": "xiumi-automation",
+  "version": "1.0.0",
+  "description": "Drive the xiumi.us (秀米) WeChat article editor over CDP: migrate local HTML without losing inline styles, verify the real phone preview, upload images, set the cover, send a copy — plus an MCP server for AI agents.",
+  "license": "MIT",
+  "author": "Yangcheng Wu",
+  "homepage": "https://github.com/Scottwyc/xiumi-automation",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Scottwyc/xiumi-automation.git"
+  },
+  "keywords": [
+    "xiumi",
+    "wechat",
+    "mp",
+    "editor",
+    "automation",
+    "mcp",
+    "playwright",
+    "cdp"
+  ],
+  "bin": {
+    "xiumi": "scripts/xiumi.cjs",
+    "xiumi-layout": "scripts/xiumi-layout.cjs",
+    "xiumi-mcp": "scripts/xiumi_mcp_server.cjs"
+  },
+  "scripts": {
+    "selftest": "node scripts/xiumi_mcp_selftest.cjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.62.1"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

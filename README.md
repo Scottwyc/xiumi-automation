@@ -1,0 +1,154 @@
+# xiumi-automation
+
+用 CDP 接管一个**已经登录**的浏览器，把本地 HTML 原样搬进秀米（xiumi.us）的公众号图文编辑器，并能在命令行或 MCP 里完成改稿、验版、传图、设封面、另存给其他账号。
+
+写给需要批量做公众号排版的人，也写给愿意让 AI agent 代劳的人。
+
+---
+
+## 为什么需要它
+
+秀米只在**粘贴入口**做 HTML 过滤。`background`、`padding`、`border-radius`、`color` 这些一律剥掉，只剩标签结构和纯文本，精心排好的版式一粘就散。
+
+但它的**内部数据模型允许任意原始 HTML**。所以这个工具不走粘贴，而是：
+
+1. 用 Playwright 通过 CDP 连上你已登录的 Chrome/Edge；
+2. 在编辑器页面里找到正文单元格，直接写 `cell.text`；
+3. 用**真实鼠标**点一下那个单元格，再按 `Ctrl+S`。
+
+第 3 步不是装饰。秀米新建稿的正文先落在 `layers[0]._qiBlock.items`（快速输入块），而编辑器和「我的图文」列表预览都只渲染 `comps.items`。只有真实的鼠标点击才会把内容升级成正式组件。跳过它，你会得到「注入成功、接口 200、预览一片空白」。
+
+## 能做什么
+
+| 场景 | 命令 |
+|---|---|
+| 确认登进来的是哪个号 | `xiumi status` |
+| 新建一篇图文 | `xiumi new` |
+| 把本地 HTML 迁进秀米（自动换图床 URL） | `xiumi migrate --paper <id> --html <file>` |
+| 只对正文做定点修改后写回 | `xiumi-layout body` → 改 → `xiumi inject` |
+| 判定改动是否真的生效 | `xiumi-layout listpreview --paper <id> --check-file 文案.txt` |
+| 量手机预览里标题是否居中（375px） | `xiumi-layout preview --paper <id> --out pv` |
+| 上传图片到「我的图库」 | `xiumi upload --dir 图片素材 --map image-map.json` |
+| 设置封面 | `xiumi cover --paper <id> --url <图床URL>` |
+| 另存给其他秀米账号 | `xiumi sendto --paper <id> --account <手机/邮箱> [--dry]` |
+| 把秀米里的最新正文同步回本地 | `xiumi-layout sync --paper <id> --out post.html` |
+
+另外提供 `scripts/xiumi_mcp_server.cjs`，把上面这些封装成 16 个 MCP 工具（7 个只读 + 9 个写操作），AI agent 可以直接调用。
+
+## 工作原理（四件事，缺一不可）
+
+**1. 连接方式：CDP，不是启动新浏览器。**
+脚本连的是 `http://127.0.0.1:9334` 上那个你亲手登录过的浏览器。登录态、扫码、验证码都留在你手里，脚本不碰账号密码，也**从不调用** `browser.close()`。
+
+**2. 写入方式：内部 Angular 模型。**
+在正文单元格的 scope 上赋 `cell.text = ourHtml`，再 `$root.$apply()`。版式一字不差，因为走的是编辑器自己的数据通道。
+
+**3. 保存方式：真实鼠标 + 快捷键。**
+`page.mouse.down()/up()` 落在单元格矩形内，然后 `Control+s`。JS 合成事件（`el.click()`、`dispatchEvent`、`ClipboardEvent('paste')`）全部无效，这一点做过 A/B 对照。
+
+**4. 验收方式：「我的图文」列表预览。**
+服务端 JSON 里有正文、`PUT` 返回 200，都不代表画面上真有内容。唯一可信的判据是从列表页打开预览 iframe、按手机宽度渲染、看到文字。这个仓库里所有「写」命令都以它为准。
+
+## 快速开始
+
+前置条件：
+
+- Node.js 18+
+- 一个 Chrome / Edge，带远程调试端口启动，例如：
+
+```bash
+# Windows（先完全退出浏览器再执行）
+"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --remote-debugging-port=9334 --user-data-dir="%USERPROFILE%\.xiumi-profile"
+```
+
+```bash
+# macOS
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --remote-debugging-port=9334 --user-data-dir="$HOME/.xiumi-profile"
+```
+
+在这个浏览器里手动登录秀米，并保持窗口开着。
+
+安装与自检：
+
+```bash
+git clone https://github.com/Scottwyc/xiumi-automation.git
+cd xiumi-automation
+npm install
+node scripts/xiumi.cjs status      # 应打印 /api/user/info，200 表示已登录
+```
+
+跑一篇：
+
+```bash
+node scripts/xiumi.cjs new                        # 记下返回的 show_id
+node scripts/xiumi.cjs migrate --paper <id> --html examples/sample-post.html --map image-map.json
+node scripts/xiumi-layout.cjs listpreview --paper <id> --check-file examples/check.txt --out lp.png
+```
+
+`listpreview` 的截图要自己回读一眼。脚本能断言「正文里出现了这些字」，但版式好不好看仍然要人判断。
+
+## MCP 配置
+
+Qwen Code（`~/.qwen/settings.json`）：
+
+```json
+{
+  "mcpServers": {
+    "xiumi": {
+      "command": "node",
+      "args": ["/absolute/path/to/xiumi-automation/scripts/xiumi_mcp_server.cjs"],
+      "timeout": 600000
+    }
+  }
+}
+```
+
+Claude Desktop 等客户端同样是 `command` + `args` 的 stdio 形态。`command` 建议写 node 的绝对路径——某些客户端 spawn 时不继承 `PATH`。
+
+改完配置要**重启客户端**，工具列表在启动时快照。
+
+自检（不需要重启客户端）：
+
+```bash
+npm run selftest
+```
+
+它会 spawn server，走 `initialize → tools/list → ping → status → pages`，最后打印一份 JSON 汇总。
+
+## 环境变量
+
+| 变量 | 作用 | 默认 |
+|---|---|---|
+| `XIUMI_CDP` | CDP 端口 | `9334` |
+| `XIUMI_PW` | 指定 `playwright-core` 的安装目录 | 仓库 `node_modules` → `~/.qwen/lib` |
+| `XIUMI_SCRATCH` | 临时文件目录 | 系统临时目录下的 `xiumi-automation` |
+| `XIUMI_TEST_PAPER` / `XIUMI_TEST_ACCOUNT` | 自检里 `sendto --dry` 用的稿子与账号 | 不设则跳过该步 |
+
+## 目录结构
+
+```
+scripts/
+  xiumi.cjs                 迁移、注入、传图、封面、另存
+  xiumi-layout.cjs          取正文、保存、预览、列表预览、同步、关标签
+  xiumi_mcp_server.cjs      MCP stdio server（零第三方依赖）
+  xiumi_mcp_selftest.cjs    协议级自检
+skills/xiumi-migrate/       给 AI agent 的 skill 说明（可放进 Qwen Code skills 目录）
+docs/                       原理、命令参考、版式规范、踩坑清单
+examples/                   一份虚构社团的战报模板，可直接 migrate 试跑
+```
+
+## 已知限制
+
+- **只支持你已经登录的那个账号。** 跨账号操作请用 `sendto` 另存，脚本不处理登录。
+- **免费号配额**：图文 30 篇、组件 100、图库 100 张、单图 10MB。`upload` 会按文件名复用映射，避免重复占额度。
+- **图库接口分页未验证**：只在图片数量较少的账号上测过，图多时可能要手动滚动。
+- **秀米改版会失效。** 选择器绑定的是当前 v5 编辑器的 DOM 与 `/api` 路径，改版后需要跟着修。
+- **保存会覆盖正文。** `save` 在服务端 `_qiBlock` 里还有内容时会主动中止（exit 3），确认要覆盖才加 `--force`；`migrate`/`inject` 本身就会覆盖现有正文。
+
+## 使用边界
+
+这是给**自己的账号**做效率工具的项目，不绕过登录、验证码、风控，也不做批量注册或多账号刷量。使用前请自行确认符合秀米的服务条款；因自动化操作导致的账号限制、内容丢失，作者不承担责任。重要的稿子先备份。
+
+## 许可
+
+MIT，见 [LICENSE](LICENSE)。

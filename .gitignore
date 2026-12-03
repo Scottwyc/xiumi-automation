@@ -1,0 +1,14 @@
+node_modules/
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# 本地运行产物
+scratch/
+*.log
+preview-*.png
+lp-*.png
+migrated_*.html
+
+# 图片 URL 映射（内含你自己图床上的地址，不必公开）
+image-map.json
