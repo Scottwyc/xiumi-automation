@@ -137,6 +137,17 @@ docs/                       原理、命令参考、版式规范、踩坑清单
 examples/                   一份虚构社团的战报模板，可直接 migrate 试跑
 ```
 
+## 平台支持
+
+**目前只在 Windows 上实测。** 开发与验证环境是 Windows 10/11 + Node 26（`engines` 写 18+）+ Edge 常驻 9334 端口。
+
+代码本身没有调用 Windows 专有接口：路径走 `os.homedir()` / `os.tmpdir()`，截图走 CDP 的 `Page.captureScreenshot`，`spawn` 的 `windowsHide` 在 Linux 上被忽略。因此 Linux 预期可用，但**尚未验证**。迁移到 Linux 时需要注意：
+
+- 需要图形会话（或 Xvfb）才能扫码登录秀米；登录一次后 profile 可复用。
+- 浏览器启动方式不同，例如 `google-chrome --remote-debugging-port=9334 --user-data-dir=$HOME/.xiumi-profile`。
+- 命令行中文转义（`%uXXXX`）只是 Windows cmd 的绕法，Linux 下可以直接传中文。
+- 待验证清单：`status` → `new` → `migrate`（含上传）→ `listpreview` 截图 → `cover` → `sendto --dry`，以及 `npm run selftest`。
+
 ## 已知限制
 
 - **只支持你已经登录的那个账号。** 跨账号操作请用 `sendto` 另存，脚本不处理登录。

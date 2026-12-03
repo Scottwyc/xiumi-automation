@@ -12,7 +12,8 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { globSync } = require("fs");
+// fs.globSync 是 Node 22 才有的；低版本没有就退化成「不做 bundled 兜底」，不影响主流程
+const globSync = (() => { try { return require("fs").globSync || null; } catch (e) { return null; } })();
 
 const PORT = Number(process.env.XIUMI_CDP || 9334);
 const BASE = "https://xiumi.us";
