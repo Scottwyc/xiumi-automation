@@ -2,6 +2,7 @@
 // 秀米图文操作 CLI（范式已实测，见同目录 SKILL.md）
 // 用法：
 //   node xiumi.cjs status
+//   node xiumi.cjs cookies [--out <json>] | --in <json>     导出/注入 xiumi.us 登录 cookie（无图形界面的 Linux 用）
 //   node xiumi.cjs new                      新建图文，打印 show_id 与编辑链接
 //   node xiumi.cjs inject --paper <id> --html <file> [--cell <n>] [--noclick]   写 cell.text 并存盘
 //   node xiumi.cjs upload --dir <图片目录> [--map <json>] [--force]     只把本地图上传到图库并更新映射（配额 100，已传过的复用不重传）
@@ -580,7 +581,29 @@ async function main() {
   const A = args();
   const { browser, ctx } = await connect();
 
-  if (cmd === "status") {
+  if (cmd === "cookies") {
+    // 登录态搬家：--out 导出 xiumi.us 的 cookie；--in 把导出的 JSON 注入当前浏览器（Linux 无头环境用得上）
+    const norm = (c) => ({
+      name: c.name, value: c.value, domain: c.domain, path: c.path || "/",
+      expires: c.expires && c.expires > 0 ? c.expires : -1,
+      httpOnly: !!c.httpOnly, secure: !!c.secure,
+      sameSite: c.sameSite === "None" || c.sameSite === "Strict" ? c.sameSite : "Lax",
+    });
+    if (A.in) {
+      const arr = JSON.parse(fs.readFileSync(path.resolve(A.in), "utf8"));
+      await ctx.addCookies(arr.map(norm));
+      out.cookies = { imported: arr.length, file: path.resolve(A.in) };
+      say("imported " + arr.length + " cookie(s) -> " + path.resolve(A.in) + "（用 status 校验）");
+    } else {
+      const all = await ctx.cookies();
+      const keep = all.filter((c) => /(^|\.)xiumi\.us$/.test(c.domain)).map(norm);
+      const f = A.out ? path.resolve(A.out) : scratchFile("xiumi_cookies_" + stamp() + ".json");
+      fs.writeFileSync(f, JSON.stringify(keep, null, 1), "utf8");
+      out.cookies = { exported: keep.length, file: f, names: keep.map((c) => c.domain + " " + c.name) };
+      say("exported " + keep.length + " cookie(s) -> " + f);
+      if (!keep.length) say("没取到 xiumi.us 的 cookie：确认这个浏览器已经登录秀米");
+    }
+  } else if (cmd === "status") {
     const p = await sitePage(ctx);
     const r = await p.evaluate(async () => {
       const res = await fetch("/api/user/info", { credentials: "include" });
@@ -600,7 +623,16 @@ async function main() {
     const t = await cp;
     const ep = t || p;
     await ep.waitForTimeout(8000);
-    const m = ep.url().match(/paper\/for\/(\d+)/);
+    let m = ep.url().match(/paper\/for\/(\d+)/);
+    if (!m) {
+      // 新建稿第一次保存才会分配数字 id：点一下文本格再 Ctrl+S，等路由切到 /paper/for/<id>/
+      try { await ep.locator(".tn-cell-text").first().click({ timeout: 8000 }); } catch (e) { /* 空稿也可能点不到，继续按快捷键 */ }
+      await ep.keyboard.press("Control+s");
+      for (let i = 0; i < 25 && !m; i++) {
+        await ep.waitForTimeout(1000);
+        m = ep.url().match(/paper\/for\/(\d+)/);
+      }
+    }
     out.url = ep.url();
     out.show_id = m ? m[1] : null;          // 首次保存后才会拿到数字 id
     say("url=" + out.url + " show_id=" + out.show_id);

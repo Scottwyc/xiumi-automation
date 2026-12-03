@@ -139,14 +139,24 @@ examples/                   一份虚构社团的战报模板，可直接 migrat
 
 ## 平台支持
 
-**目前只在 Windows 上实测。** 开发与验证环境是 Windows 10/11 + Node 26（`engines` 写 18+）+ Edge 常驻 9334 端口。
+**Windows 与 Linux 均已实测。**
 
-代码本身没有调用 Windows 专有接口：路径走 `os.homedir()` / `os.tmpdir()`，截图走 CDP 的 `Page.captureScreenshot`，`spawn` 的 `windowsHide` 在 Linux 上被忽略。因此 Linux 预期可用，但**尚未验证**。迁移到 Linux 时需要注意：
+- Windows：Windows 10/11 + Node 26 + Edge 常驻 9334（2026-12-03）
+- Linux：Ubuntu 22.04 + Node 24.12 + Chromium 151 headless（Playwright 自带构建），`--headless=new --no-sandbox --remote-debugging-port=9334` 常驻（2026-12-03）
 
-- 需要图形会话（或 Xvfb）才能扫码登录秀米；登录一次后 profile 可复用。
-- 浏览器启动方式不同，例如 `google-chrome --remote-debugging-port=9334 --user-data-dir=$HOME/.xiumi-profile`。
-- 命令行中文转义（`%uXXXX`）只是 Windows cmd 的绕法，Linux 下可以直接传中文。
-- 待验证清单：`status` → `new` → `migrate`（含上传）→ `listpreview` 截图 → `cover` → `sendto --dry`，以及 `npm run selftest`。
+Linux 上完整跑通：`status`、`new`（首次保存拿 id）、`migrate`（含图床替换）、`listpreview`（375px 真实预览，三条文案全命中，截图已回读）、`cover`、`sendto --dry`、MCP 自检 16 个工具。
+
+无图形界面的服务器不需要 Xvfb：headless Chromium 里真实鼠标事件仍走 CDP `Input.dispatchMouseEvent`，截图走 `Page.captureScreenshot`。唯一要解决的是登录——
+
+```bash
+# 在已登录的机器上导出
+node scripts/xiumi.cjs cookies --out cookies.json
+# 传到服务器后注入
+node scripts/xiumi.cjs cookies --in cookies.json
+node scripts/xiumi.cjs status     # 期望 logged_in=true status=200
+```
+
+cookie 等同于密码，不要提交进仓库或外发。若偏好扫码，也可以带图形会话或 Xvfb 打开一次登录页。
 
 ## 已知限制
 

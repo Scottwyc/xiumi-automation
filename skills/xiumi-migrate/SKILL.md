@@ -20,6 +20,8 @@ node scripts/xiumi.cjs pages       # 列出标签页与 paper id
 
 连接的是 `http://127.0.0.1:9334` 上那个用户亲手登录的浏览器（`XIUMI_CDP` 可覆盖）。脚本不接触账号密码，也不调用 `browser.close()`。
 
+无图形界面的 Linux：`xiumi cookies --out c.json` 在已登录机器导出，目标机 `xiumi cookies --in c.json` 注入，再 `status` 校验。cookie 等同密码，别入库、别外发。
+
 ## 1. 三条必须记住的规则
 
 **规则一：注入之后必须有真实鼠标点击。**
