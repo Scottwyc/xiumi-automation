@@ -1,43 +1,37 @@
-#!/usr/bin/env node
 // 秀米图文操作 CLI（范式已实测，见同目录 SKILL.md）
 // 用法：
 //   node xiumi.cjs status
-//   node xiumi.cjs cookies [--out <json>] | --in <json>     导出/注入 xiumi.us 登录 cookie（无图形界面的 Linux 用）
 //   node xiumi.cjs new                      新建图文，打印 show_id 与编辑链接
 //   node xiumi.cjs inject --paper <id> --html <file> [--cell <n>] [--noclick]   写 cell.text 并存盘
 //   node xiumi.cjs upload --dir <图片目录> [--map <json>] [--force]     只把本地图上传到图库并更新映射（配额 100，已传过的复用不重传）
 //   node xiumi.cjs migrate --paper <id> --html <本地html> [--map <json>] [--out <html>] [--only-html]   本地 HTML 秀米化（换图床URL）后注入
 //   node xiumi.cjs cover  --paper <id> --url <图床URL> [--force] [--no-save] [--keep]   设置图文封面（存盘后以「我的图文」卡片为判据）
 //   node xiumi.cjs sendto --paper <id> --account <手机或邮箱> [--dry]   另存给其他用户（两次确定，判据是 POST /api/shows/send 201）
+//   node xiumi.cjs sendto --paper <id> --team <团队 team_id> [--dry]    另存到团队（team_account 传 [team_id]）
 //   node xiumi.cjs dump   --paper <id> [--out <file>]               拉稿子内容 JSON
 //   node xiumi.cjs api    --path <path> [--out <file>]              带 cookie GET 任意接口
 //   node xiumi.cjs shot   --paper <id> --out <file>
 // 所有结果写 UTF-8 JSON 到 stdout 的 ===JSON=== 之后，避免控制台编码问题。
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
-// fs.globSync 是 Node 22 才有的；低版本没有就退化成「不做 bundled 兜底」，不影响主流程
-const globSync = (() => { try { return require("fs").globSync || null; } catch (e) { return null; } })();
+const { globSync } = require("fs");
 
 const PORT = Number(process.env.XIUMI_CDP || 9334);
 const BASE = "https://xiumi.us";
 
-// playwright-core 解析顺序（写死版本号路径是雷，升级一次就失效）：
+// playwright-core 解析顺序（写死版本号路径是雷，qwen 一升级就失效）：
 // 1) 环境变量 XIUMI_PW 显式指定
-// 2) 仓库本地的 node_modules（npm install 后就有）
-// 3) ~/.qwen/lib 这份版本无关的固定目录（Qwen Code 用户常见布局）
-// 4) 兜底：运行时 glob Qwen Code bundled 里版本最高的那份（绝不写死版本目录）
+// 2) 我们自己的固定目录 C:\Users\WYC\.qwen\lib —— 路径无版本号，不吃 qwen 升级
+//    装法：npm install --prefix "C:\Users\WYC\.qwen\lib" playwright-core@1.62.1
+// 3) 兜底：运行时 glob qwen bundled 里版本最高的那份（绝不写死版本目录）
 function findPlaywright() {
   if (process.env.XIUMI_PW) {
     try { require(process.env.XIUMI_PW); return process.env.XIUMI_PW; } catch (e) { /* 往下兜底 */ }
   }
-  const local = path.join(__dirname, "..", "node_modules", "playwright-core");
-  if (fs.existsSync(path.join(local, "package.json"))) return local;
-
-  const stable = path.join(os.homedir(), ".qwen", "lib", "node_modules", "playwright-core");
+  const stable = "C:\\Users\\WYC\\.qwen\\lib\\node_modules\\playwright-core";
   if (fs.existsSync(path.join(stable, "package.json"))) return stable;
 
-  const root = path.join(os.homedir(), ".qwen", "updates", "npm");
+  const root = "C:\\Users\\WYC\\.qwen\\updates\\npm";
   let best = null;
   let hits = [];
   try {
@@ -49,7 +43,7 @@ function findPlaywright() {
     if (!best || rank > best.rank) best = { dir: h, rank: rank };
   }
   if (best) return best.dir;
-  throw new Error("找不到 playwright-core。在仓库根目录跑 npm install，或用 XIUMI_PW 指定安装路径。");
+  throw new Error("找不到 playwright-core。装一份到固定目录：npm install --prefix \"C:\\Users\\WYC\\.qwen\\lib\" playwright-core@1.62.1");
 }
 
 const out = { ok: true, cmd: process.argv[2] || "status", log: [] };
@@ -111,7 +105,7 @@ async function openPaper(ctx, id) {
   return p;
 }
 // ============ 本地 HTML 秀米化（迁移用）============
-const SCRATCH = process.env.XIUMI_SCRATCH || path.join(os.tmpdir(), "xiumi-automation");
+const SCRATCH = "C:\\Users\\WYC\\.qwen\\scratch";
 function stamp() { return new Date().toISOString().replace(/[:.]/g, "-"); }
 function scratchFile(name) { try { fs.mkdirSync(SCRATCH, { recursive: true }); } catch (e) { } return path.join(SCRATCH, name); }
 
@@ -576,34 +570,69 @@ async function doSendTo(ctx, paperId, account, opts) {
   }
 }
 
+// ============ 另存到团队（POST /api/shows/send，team_account 传 [team_id]）============
+// 团队弹窗里的「团队收件箱」是手机/邮箱，但列表选择走 team_id；请求体里 team_account 必须是数组，
+// 传字符串 sid 会报 Camus:Failed_TeamNotFoundOrUserNotIn，传裸数字会报 InvalidParam。
+async function doSendToTeam(ctx, paperId, teamId, opts) {
+  const p = await ctx.newPage();
+  try {
+    await p.goto(BASE + "/", { waitUntil: "domcontentloaded", timeout: 90000 });
+    await p.waitForTimeout(2000);
+    const teams = await p.evaluate(async () => {
+      const r = await fetch("/api/teams", { credentials: "include" });
+      const j = await r.json();
+      return j.data || [];
+    });
+    const t = teams.find((x) => String(x.team_id) === String(teamId));
+    if (!t) { say("不在该团队里，或团队不存在：" + teamId); return { code: 3, why: "team not found" }; }
+    say("团队=" + t.display_name + " (team_id=" + t.team_id + ")");
+
+    const body = {
+      show_id: [Number(paperId)],
+      title_postfix: "- 拷贝",
+      team_account: [Number(teamId)],
+    };
+    if (opts.dry) {
+      say("--dry：只校验团队与请求体，未发送 " + JSON.stringify(body));
+      return { code: 0, dry: true, team: t.display_name, request: body };
+    }
+
+    const r = await p.evaluate(async (b) => {
+      const res = await fetch("/api/shows/send", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(b),
+      });
+      return { status: res.status, body: await res.text() };
+    }, body);
+
+    let j = {};
+    try { j = JSON.parse(r.body); } catch (e) { }
+    const slot = j && j.data && j.data[0] && j.data[0][0];
+    const sh = slot && slot.show;
+    const err = slot && slot.err;
+    if (err) say("错误=" + JSON.stringify(err));
+    say("状态=" + r.status + " 新稿=" + (sh && sh.show_id) + " title=" + (sh && sh.title));
+    return {
+      code: r.status === 201 && sh ? 0 : 3,
+      request: body,
+      response: { status: r.status, body: r.body.slice(0, 600) },
+      show_id: sh ? sh.show_id : null,
+      title: sh ? sh.title : null,
+      team: t.display_name,
+    };
+  } finally {
+    await p.close().catch(() => { });
+  }
+}
+
 async function main() {
   const cmd = out.cmd;
   const A = args();
   const { browser, ctx } = await connect();
 
-  if (cmd === "cookies") {
-    // 登录态搬家：--out 导出 xiumi.us 的 cookie；--in 把导出的 JSON 注入当前浏览器（Linux 无头环境用得上）
-    const norm = (c) => ({
-      name: c.name, value: c.value, domain: c.domain, path: c.path || "/",
-      expires: c.expires && c.expires > 0 ? c.expires : -1,
-      httpOnly: !!c.httpOnly, secure: !!c.secure,
-      sameSite: c.sameSite === "None" || c.sameSite === "Strict" ? c.sameSite : "Lax",
-    });
-    if (A.in) {
-      const arr = JSON.parse(fs.readFileSync(path.resolve(A.in), "utf8"));
-      await ctx.addCookies(arr.map(norm));
-      out.cookies = { imported: arr.length, file: path.resolve(A.in) };
-      say("imported " + arr.length + " cookie(s) -> " + path.resolve(A.in) + "（用 status 校验）");
-    } else {
-      const all = await ctx.cookies();
-      const keep = all.filter((c) => /(^|\.)xiumi\.us$/.test(c.domain)).map(norm);
-      const f = A.out ? path.resolve(A.out) : scratchFile("xiumi_cookies_" + stamp() + ".json");
-      fs.writeFileSync(f, JSON.stringify(keep, null, 1), "utf8");
-      out.cookies = { exported: keep.length, file: f, names: keep.map((c) => c.domain + " " + c.name) };
-      say("exported " + keep.length + " cookie(s) -> " + f);
-      if (!keep.length) say("没取到 xiumi.us 的 cookie：确认这个浏览器已经登录秀米");
-    }
-  } else if (cmd === "status") {
+  if (cmd === "status") {
     const p = await sitePage(ctx);
     const r = await p.evaluate(async () => {
       const res = await fetch("/api/user/info", { credentials: "include" });
@@ -623,16 +652,7 @@ async function main() {
     const t = await cp;
     const ep = t || p;
     await ep.waitForTimeout(8000);
-    let m = ep.url().match(/paper\/for\/(\d+)/);
-    if (!m) {
-      // 新建稿第一次保存才会分配数字 id：点一下文本格再 Ctrl+S，等路由切到 /paper/for/<id>/
-      try { await ep.locator(".tn-cell-text").first().click({ timeout: 8000 }); } catch (e) { /* 空稿也可能点不到，继续按快捷键 */ }
-      await ep.keyboard.press("Control+s");
-      for (let i = 0; i < 25 && !m; i++) {
-        await ep.waitForTimeout(1000);
-        m = ep.url().match(/paper\/for\/(\d+)/);
-      }
-    }
+    const m = ep.url().match(/paper\/for\/(\d+)/);
     out.url = ep.url();
     out.show_id = m ? m[1] : null;          // 首次保存后才会拿到数字 id
     say("url=" + out.url + " show_id=" + out.show_id);
@@ -767,9 +787,11 @@ async function main() {
     if (!A.paper || !A.url) throw new Error("cover \u9700\u8981 --paper \u548c --url <\u79c0\u7c73\u56fe\u5e8a\u56fe\u7247URL>");
     await doCover(ctx, A.paper, String(A.url), { force: !!A.force, noSave: !!A["no-save"], keep: !!A.keep, shot: A.shot });
   } else if (cmd === "sendto") {
-    // 另存给其他用户（对方账号）：--account 手机或邮箱，--dry 只走到「确定」前不发送
-    if (!A.paper || !A.account) throw new Error("sendto 需要 --paper 和 --account <对方账号绑定的手机或邮箱>");
-    const r = await doSendTo(ctx, String(A.paper), String(A.account), { dry: !!A.dry });
+    // 另存：--account 给个人，--team 给团队（team_id）；--dry 不发请求
+    if (!A.paper || (!A.account && !A.team)) throw new Error("sendto 需要 --paper，外加 --account <手机或邮箱> 或 --team <团队 team_id>");
+    const r = A.team
+      ? await doSendToTeam(ctx, String(A.paper), String(A.team), { dry: !!A.dry })
+      : await doSendTo(ctx, String(A.paper), String(A.account), { dry: !!A.dry });
     out.send = r;
     if (r.code !== 0) { out.ok = false; out.error = r.why || ("响应异常 " + JSON.stringify(r.response || {})); }
   } else if (cmd === "shot") {

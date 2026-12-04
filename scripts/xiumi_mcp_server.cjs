@@ -1,13 +1,11 @@
-#!/usr/bin/env node
-// 秀米图文自动化 MCP server（stdio / newline-delimited JSON-RPC，兼容 Qwen Code、Claude Desktop 等客户端）
+// 秀米图文自动化 MCP server（stdio / newline-delimited JSON-RPC，与本机 qwen 客户端、zimage server 同口径）
 // 设计：不重写业务逻辑，工具内部 spawn 同目录已实测的 CLI（xiumi.cjs / xiumi-layout.cjs），
 //       解析其 stdout 末尾 ===JSON=== 段后返回。CLI 是唯一事实源，server 只做协议适配。
 // 工具分两类：只读（ping/status/pages/body/material/listpreview/preview）与写操作
 // （migrate/upload/cover/inject/save/sync/new/sendto/close，描述里都标了【写操作】）。写操作会改稿子正文、设置封面、上传图库图片、发另存、写本地文件、关标签页，
 // 只在用户明确同意后才调用；save 的护栏沿用 CLI（_qiBlock 里有真正文就 exit 3 中止，force 才覆盖）。
-// 依赖：仅 node 内置模块（fs/path/child_process/readline）。playwright 由被 spawn 的 CLI 自行解析。
+// 依赖：仅 node 内置模块（fs/path/child_process/readline）。playwright 由被 spawn 的 CLI 自行解析固定目录。
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
 const { spawn } = require("child_process");
 const readline = require("readline");
@@ -18,8 +16,8 @@ const CLI = {
   core: path.join(DIR, "xiumi.cjs"),
   layout: path.join(DIR, "xiumi-layout.cjs"),
 };
-// 临时产物（body 正文、预览截图）落这里，避免污染工作区
-const SCRATCH = process.env.XIUMI_SCRATCH || path.join(os.tmpdir(), "xiumi-automation");
+// 临时产物（body 正文、预览截图）落这里，避免污染工作区；路径全 ASCII，绕开 cmd 中文路径问题
+const SCRATCH = "C:\\Users\\WYC\\.qwen\\scratch";
 
 // ---------- JSON-RPC over stdio ----------
 // qwen 客户端用换行分隔的 JSON（每条一行，UTF-8），不是 LSP 的 Content-Length 头。
@@ -297,16 +295,19 @@ const HANDLERS = {
   },
 
   async sendto(a) {
-    if (!a.paper || !a.account) return { text: "sendto 需要 paper 和 account（对方账号绑定的手机或邮箱）", isError: true };
-    const args = ["--paper", String(a.paper), "--account", String(a.account)];
+    if (!a.paper || (!a.account && !a.team)) return { text: "sendto 需要 paper，外加 account（对方账号绑定的手机或邮箱）或 team（团队 team_id）", isError: true };
+    const args = ["--paper", String(a.paper)];
+    if (a.team) args.push("--team", String(a.team));
+    else args.push("--account", String(a.account));
     if (a.dry) args.push("--dry");
     const r = await runCli(CLI.core, "sendto", args, 300000);
     const j = r.json || {};
     const s = j.send || {};
     const resp = s.response || {};
     let head;
-    if (r.code === 0 && s.dry) head = "dry：已停在第一次「确定」之前，未发出请求。model=" + s.model + "\n";
-    else if (resp.status === 201) head = "已发出：POST /api/shows/send → 201，对方账号里生成副本 show_id=" + s.show_id + " title=" + s.title + "\n";
+    if (r.code === 0 && s.dry && a.team) head = "dry：已校验团队并列出请求体，未发送。team=" + s.team + "\n";
+    else if (r.code === 0 && s.dry) head = "dry：已停在第一次「确定」之前，未发出请求。model=" + s.model + "\n";
+    else if (resp.status === 201) head = (a.team ? "已发出：另存到团队「" + s.team + "」→ 201，" : "已发出：POST /api/shows/send → 201，对方账号里生成副本 ") + "show_id=" + s.show_id + " title=" + s.title + "\n";
     else head = "未成功（响应 " + (resp.status || "-") + "）：" + (j.error || s.why || "") + "\n";
     return {
       text: head + "request=" + JSON.stringify(s.request || null) + "\nresponse=" + String(resp.body || "").slice(0, 300) +
@@ -354,7 +355,7 @@ const TOOLS = [
   { name: "cover", description: "【写操作】给稿子设封面。入口不是顶栏那个 ng-hide 的「设置封面」按钮，而是画布顶部元信息面板里那个灰色封面框（[ng-click*=onCoverEditingStart]）：先滚进视口再真实鼠标点它，左侧栏切到「我的图库」并进封面设置态，然后点中目标缩略图（只认 img.asset-image-inst，否则会同 URL 命中正文里那张图），最后 Ctrl+S 让秀米自己发 PUT，服务端同时更新 meta.cover 与 data.cover。url 传秀米图床图片地址（从 map 按文件名取即可），命令抽 URL 里的 32 位哈希去图库定位。护栏：正文困在 _qiBlock、恢复弹窗点不掉、图库找不到该哈希、cover 没变成目标图，四种都不发写请求。注意设封面会连带触发整篇 PUT（秀米顺手把 https:// 重编码成 //），正文长度会变，不代表出事。设完仍要用 listpreview 回读卡片缩略图确认。", inputSchema: { type: "object", properties: { paper: { type: "string", description: "稿子 show_id" }, url: { type: "string", description: "秀米图床图片 URL（须已在「我的图库」里；带不带 https: 与 ?x-oss-process 后缀都行）" }, force: { type: "boolean", description: "封面已是这张图时也重走一遍" }, noSave: { type: "boolean", description: "只设模型不存盘（用来看点击能不能成）" }, keep: { type: "boolean", description: "保留自开的编辑器标签，默认关掉" }, shot: { type: "string", description: "存盘前截一张编辑器图的 png 路径前缀" } }, required: ["paper", "url"] } },
   { name: "save", description: "【写操作】真实鼠标点画布 + Ctrl+S 单独存一次盘。护栏：服务端若还有正文困在 _qiBlock 而画布是空的，会以 exit 3 中止——这时保存会把那部分内容擦掉且不可恢复，要先 inject。inject 已含存盘，一般不需要单独调它。", inputSchema: { type: "object", properties: { paper: { type: "string", description: "稿子 show_id" }, force: { type: "boolean", description: "越过护栏强行覆盖（会擦掉困在 _qiBlock 的正文，确要如此才给 true）" }, keep: { type: "boolean", description: "保留自己开的编辑器标签，默认关掉" } }, required: ["paper"] } },
   { name: "sync", description: "【写操作】把秀米服务端当前正文回灌到本地骨架 HTML，按映射把图床绝对链接换回相对路径，写之前会给目标文件留 .bak。字号与颜色已被秀米归一化（百分比字号、rgb 颜色）。out 必须显式给，避免误覆盖成品。", inputSchema: { type: "object", properties: { paper: { type: "string", description: "稿子 show_id" }, out: { type: "string", description: "本地骨架 HTML 绝对路径" }, map: { type: "string", description: "图片 URL 映射 json 绝对路径（键是素材名，值是图床绝对 URL）" } }, required: ["paper", "out"] } },
-  { name: "sendto", description: "【写操作】把稿子另存给其他用户（对方账号）。入口是「我的图文」列表卡片悬停后的「另存给其他用户」；弹窗 .tn-dialog-send-to 在「另存给个人」页签，优先勾选联系人列表里匹配该手机/邮箱的行，没有就填进输入框；必须连点两次「确定」（第二次是「确认另存给“X”？」）才会发 POST /api/shows/send。判据只看响应 201 与返回的新 show_id，界面提示不算；成功会在对方账号生成一份新副本。锁屏状态下 CDP 仍可用。dry=true 只走到第一次确定前，用来核对该账号能被接受。", inputSchema: { type: "object", properties: { paper: { type: "string", description: "稿子 show_id" }, account: { type: "string", description: "对方账号绑定的手机号或邮箱（多个用分号分隔，本工具只处理单个）" }, dry: { type: "boolean", description: "true 只校验账号可用、不真正发送" } }, required: ["paper", "account"] } },
+  { name: "sendto", description: "【写操作】把稿子另存出去：给个人（account）或给团队（team）。给个人走「我的图文」卡片悬停后的「另存给其他用户」，弹窗里优先勾联系人、否则填手机/邮箱，必须连点两次「确定」才发 POST /api/shows/send；给团队直接 POST 同一接口，team_account 传 [team_id]（传 sid 会 TeamNotFound，传裸数字会 InvalidParam）。两种都只看响应 201 与返回的新 show_id，界面提示不算；成功会生成一份新副本（团队副本落在团队图床桶）。dry=true 时：个人模式停在第一次确定前；团队模式只校验团队并打印请求体，不发请求。", inputSchema: { type: "object", properties: { paper: { type: "string", description: "稿子 show_id" }, account: { type: "string", description: "对方账号绑定的手机号或邮箱（给个人时用）" }, team: { type: "string", description: "团队 team_id（给团队时用；与 account 二选一）" }, dry: { type: "boolean", description: "true 只校验、不真正发送" } }, required: ["paper"] } },
   { name: "new", description: "【写操作】新建一篇图文，返回编辑链接；数字 show_id 要等首次保存后才有。会占用账号配额，用前先跟用户确认。", inputSchema: { type: "object", properties: {} } },
   { name: "close", description: "【写操作】关掉标签页：按 paper 关这篇稿子的标签，或 blank 关空白标签。只关匹配的，绝不关别人的页面、绝不关整个浏览器。", inputSchema: { type: "object", properties: { paper: { type: "string", description: "要关闭的稿子 show_id" }, blank: { type: "boolean", description: "true 则关 about:blank 空白标签" } } } },
 ];

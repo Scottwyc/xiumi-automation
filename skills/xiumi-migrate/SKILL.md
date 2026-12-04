@@ -61,6 +61,7 @@ xiumi-layout sync --paper <id> --out post.html --map image-map.json         # 6 
 后一组在替用户执行前要拿到明确同意，尤其：
 
 - `sendto --account <手机/邮箱>` 每成功一次，对方账号下就多一份副本，不会去重，别重跑；
+- `sendto --team <team_id>` 另存到团队：直接 `POST /api/shows/send`，`team_account` 必须传 **`[team_id]` 数组**（传 sid 会 `Failed_TeamNotFoundOrUserNotIn`，传裸数字会 `InvalidParam`）；`--dry` 只校验团队并打印请求体；
 - `upload` 占账号图库配额（免费号 100 张）；
 - `cover` 会连带整篇重存；
 - `migrate` / `inject` 覆盖现有正文。

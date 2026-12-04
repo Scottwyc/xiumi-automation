@@ -30,7 +30,7 @@
 | 量手机预览里标题是否居中（375px） | `xiumi-layout preview --paper <id> --out pv` |
 | 上传图片到「我的图库」 | `xiumi upload --dir 图片素材 --map image-map.json` |
 | 设置封面 | `xiumi cover --paper <id> --url <图床URL>` |
-| 另存给其他秀米账号 | `xiumi sendto --paper <id> --account <手机/邮箱> [--dry]` |
+| 另存给其他秀米账号 / 团队 | `xiumi sendto --paper <id> --account <手机/邮箱>` 或 `--team <team_id>` |
 | 把秀米里的最新正文同步回本地 | `xiumi-layout sync --paper <id> --out post.html` |
 
 另外提供 `scripts/xiumi_mcp_server.cjs`，把上面这些封装成 16 个 MCP 工具（7 个只读 + 9 个写操作），AI agent 可以直接调用。
