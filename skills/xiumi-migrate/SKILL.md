@@ -74,9 +74,9 @@ xiumi-layout sync --paper <id> --out post.html --map image-map.json         # 6 
 
 新增或修改 MCP 配置后必须重启客户端，工具列表在启动时快照；不想重启就用 `npm run selftest` 直接验证 server。
 
-## 6. 拆分模式（`--split`）
+## 6. 拆分模式（默认开启）
 
-默认注入是整篇一个组件；`--split` 拆成多个独立文本组件，方便在秀米里单独选中某块改样式。
+**2026-12-04 起默认拆分成多个独立文本组件**，方便在秀米里单独选中某块改样式；要整篇一个组件时加 `--no-split`。
 
 - 拆法：顶层块各自成组件；带 `background:#4289EF` 的页面容器，把直接子块逐个包上同样蓝底再各自成组件（首块 `padding-top:28px`、末块 `padding-bottom:32px`，中间块 1px 防外边距塌陷），视觉上仍是连续一页。
 - **必须**把每个组件的 `_comp.constraint.opMenu["text-merged"]` 设为 `false`，否则相邻文本组件存盘时会被合并（实测 4 个 → 1 个）。

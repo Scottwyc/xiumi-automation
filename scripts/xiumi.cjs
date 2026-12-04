@@ -2,9 +2,9 @@
 // 用法：
 //   node xiumi.cjs status
 //   node xiumi.cjs new                      新建图文，打印 show_id 与编辑链接
-//   node xiumi.cjs inject --paper <id> --html <file> [--cell <n>] [--noclick] [--split]   写正文并存盘；--split 拆成多个独立组件
+//   node xiumi.cjs inject --paper <id> --html <file> [--cell <n>] [--noclick] [--no-split]   写正文并存盘；默认拆成多个独立组件，--no-split 退回整篇一个组件
 //   node xiumi.cjs upload --dir <图片目录> [--map <json>] [--force]     只把本地图上传到图库并更新映射（配额 100，已传过的复用不重传）
-//   node xiumi.cjs migrate --paper <id> --html <本地html> [--map <json>] [--out <html>] [--only-html] [--split]   本地 HTML 秀米化（换图床URL）后注入；--split 拆组件
+//   node xiumi.cjs migrate --paper <id> --html <本地html> [--map <json>] [--out <html>] [--only-html] [--no-split]   本地 HTML 秀米化（换图床URL）后注入；默认拆分组件
 //   node xiumi.cjs cover  --paper <id> --url <图床URL> [--force] [--no-save] [--keep]   设置图文封面（存盘后以「我的图文」卡片为判据）
 //   node xiumi.cjs sendto --paper <id> --account <手机或邮箱> [--dry]   另存给其他用户（两次确定，判据是 POST /api/shows/send 201）
 //   node xiumi.cjs sendto --paper <id> --team <团队 team_id> [--dry]    另存到团队（team_account 传 [team_id]）
@@ -190,13 +190,17 @@ async function doInject(ctx, paperId, html, opts) {
   let p = pickPage(ctx, paperId, false), opened = false;
   if (!p) { p = await openPaper(ctx, paperId); opened = true; say("自己打开了编辑器页 " + paperId); }
   await p.bringToFront();
-  const splitChunks = opts.split ? buildSplitChunks(html) : null;
-  if (splitChunks) say("拆分模式：将写入 " + splitChunks.length + " 个独立组件");
-  const inj = splitChunks
-    ? await pageInjectSplit(p, splitChunks, Number(opts.cell === undefined ? -1 : opts.cell))
-    : await pageInject(p, html, Number(opts.cell === undefined ? -1 : opts.cell));
+  // 默认拆分；--no-split 用整篇一个组件。两种模式都重建 items，避免旧组件残留。
+  const chunks = opts.split ? buildSplitChunks(html) : [html];
+  say(opts.split ? ("拆分模式：将写入 " + chunks.length + " 个独立组件") : "整篇模式：将写入 1 个组件");
+  const cellIdx = Number(opts.cell === undefined ? -1 : opts.cell);
+  let inj = await pageInjectSplit(p, chunks, cellIdx);
+  if (!inj.ok && /组 cell/.test(inj.why || "")) {
+    say("没找到组件数组，退回整篇 cell.text 注入");
+    inj = await pageInject(p, html, cellIdx);
+  }
   out.inject = inj;
-  if (splitChunks) out.split = splitChunks.length;
+  out.split = opts.split ? chunks.length : 1;
   say("inject=" + JSON.stringify(inj));
   if (!inj.ok) { if (opened && !opts.keep) await p.close().catch(() => { }); finish(1); }
   await p.waitForTimeout(2000);
@@ -222,8 +226,8 @@ async function doInject(ctx, paperId, html, opts) {
   say("saved (Ctrl+S)");
   await p.waitForTimeout(7000);
   out.persist = await verifyPersist(p, paperId, html);
-  if (splitChunks && out.persist && out.persist.comps !== splitChunks.length) {
-    say("警告：组件数 " + out.persist.comps + " 与拆分块数 " + splitChunks.length + " 不一致（可能被秀米合并）");
+  if (opts.split && out.persist && out.persist.comps !== chunks.length) {
+    say("警告：组件数 " + out.persist.comps + " 与拆分块数 " + chunks.length + " 不一致（可能被秀米合并）");
   }
   say("persist=" + JSON.stringify(out.persist));
   if (opened && !opts.keep) { await p.close().catch(() => { }); say("已关自己开的标签"); }
@@ -668,7 +672,7 @@ async function main() {
     if (!A.paper || !A.html) throw new Error("inject 需要 --paper 和 --html");
     const html = fs.readFileSync(A.html, "utf8");
     // 关键：cell 本身就是文本对象 {type:"text", text:"<p>…</p>", style, constraint}
-    await doInject(ctx, A.paper, html, { cell: A.cell, noclick: !!A.noclick, keep: !!A.keep, split: !!A.split });
+    await doInject(ctx, A.paper, html, { cell: A.cell, noclick: !!A.noclick, keep: !!A.keep, split: !A["no-split"] });
   } else if (cmd === "upload") {
     // 只上传不注入：--dir 目录里所有图，或 --file 单个；已在 --map 里的按文件名复用不重传（配额 100）
     const list = [];
@@ -748,7 +752,7 @@ async function main() {
       finish(3);
     }
     if (A["only-html"]) { say("--only-html：只出秀米化正文，不注入。"); finish(0); }
-    await doInject(ctx, A.paper, outHtmlStr, { cell: A.cell, noclick: !!A.noclick, keep: !!A.keep, split: !!A.split });
+    await doInject(ctx, A.paper, outHtmlStr, { cell: A.cell, noclick: !!A.noclick, keep: !!A.keep, split: !A["no-split"] });
   } else if (cmd === "dump" || cmd === "api") {
     const p = await sitePage(ctx);
     let api = A.path;
