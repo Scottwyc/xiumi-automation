@@ -24,7 +24,7 @@
 |---|---|
 | 确认登进来的是哪个号 | `xiumi status` |
 | 新建一篇图文 | `xiumi new` |
-| 把本地 HTML 迁进秀米（自动换图床 URL） | `xiumi migrate --paper <id> --html <file>` |
+| 把本地 HTML 迁进秀米（自动换图床 URL） | `xiumi migrate --paper <id> --html <file>`（加 `--split` 拆成多个可独立编辑的组件） |
 | 只对正文做定点修改后写回 | `xiumi-layout body` → 改 → `xiumi inject` |
 | 判定改动是否真的生效 | `xiumi-layout listpreview --paper <id> --check-file 文案.txt` |
 | 量手机预览里标题是否居中（375px） | `xiumi-layout preview --paper <id> --out pv` |

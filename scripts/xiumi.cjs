@@ -2,9 +2,9 @@
 // 用法：
 //   node xiumi.cjs status
 //   node xiumi.cjs new                      新建图文，打印 show_id 与编辑链接
-//   node xiumi.cjs inject --paper <id> --html <file> [--cell <n>] [--noclick]   写 cell.text 并存盘
+//   node xiumi.cjs inject --paper <id> --html <file> [--cell <n>] [--noclick] [--split]   写正文并存盘；--split 拆成多个独立组件
 //   node xiumi.cjs upload --dir <图片目录> [--map <json>] [--force]     只把本地图上传到图库并更新映射（配额 100，已传过的复用不重传）
-//   node xiumi.cjs migrate --paper <id> --html <本地html> [--map <json>] [--out <html>] [--only-html]   本地 HTML 秀米化（换图床URL）后注入
+//   node xiumi.cjs migrate --paper <id> --html <本地html> [--map <json>] [--out <html>] [--only-html] [--split]   本地 HTML 秀米化（换图床URL）后注入；--split 拆组件
 //   node xiumi.cjs cover  --paper <id> --url <图床URL> [--force] [--no-save] [--keep]   设置图文封面（存盘后以「我的图文」卡片为判据）
 //   node xiumi.cjs sendto --paper <id> --account <手机或邮箱> [--dry]   另存给其他用户（两次确定，判据是 POST /api/shows/send 201）
 //   node xiumi.cjs sendto --paper <id> --team <团队 team_id> [--dry]    另存到团队（team_account 传 [team_id]）
@@ -190,8 +190,13 @@ async function doInject(ctx, paperId, html, opts) {
   let p = pickPage(ctx, paperId, false), opened = false;
   if (!p) { p = await openPaper(ctx, paperId); opened = true; say("自己打开了编辑器页 " + paperId); }
   await p.bringToFront();
-  const inj = await pageInject(p, html, Number(opts.cell === undefined ? -1 : opts.cell));
+  const splitChunks = opts.split ? buildSplitChunks(html) : null;
+  if (splitChunks) say("拆分模式：将写入 " + splitChunks.length + " 个独立组件");
+  const inj = splitChunks
+    ? await pageInjectSplit(p, splitChunks, Number(opts.cell === undefined ? -1 : opts.cell))
+    : await pageInject(p, html, Number(opts.cell === undefined ? -1 : opts.cell));
   out.inject = inj;
+  if (splitChunks) out.split = splitChunks.length;
   say("inject=" + JSON.stringify(inj));
   if (!inj.ok) { if (opened && !opts.keep) await p.close().catch(() => { }); finish(1); }
   await p.waitForTimeout(2000);
@@ -217,6 +222,9 @@ async function doInject(ctx, paperId, html, opts) {
   say("saved (Ctrl+S)");
   await p.waitForTimeout(7000);
   out.persist = await verifyPersist(p, paperId, html);
+  if (splitChunks && out.persist && out.persist.comps !== splitChunks.length) {
+    say("警告：组件数 " + out.persist.comps + " 与拆分块数 " + splitChunks.length + " 不一致（可能被秀米合并）");
+  }
   say("persist=" + JSON.stringify(out.persist));
   if (opened && !opts.keep) { await p.close().catch(() => { }); say("已关自己开的标签"); }
   return out.persist;
@@ -660,7 +668,7 @@ async function main() {
     if (!A.paper || !A.html) throw new Error("inject 需要 --paper 和 --html");
     const html = fs.readFileSync(A.html, "utf8");
     // 关键：cell 本身就是文本对象 {type:"text", text:"<p>…</p>", style, constraint}
-    await doInject(ctx, A.paper, html, { cell: A.cell, noclick: !!A.noclick, keep: !!A.keep });
+    await doInject(ctx, A.paper, html, { cell: A.cell, noclick: !!A.noclick, keep: !!A.keep, split: !!A.split });
   } else if (cmd === "upload") {
     // 只上传不注入：--dir 目录里所有图，或 --file 单个；已在 --map 里的按文件名复用不重传（配额 100）
     const list = [];
@@ -740,7 +748,7 @@ async function main() {
       finish(3);
     }
     if (A["only-html"]) { say("--only-html：只出秀米化正文，不注入。"); finish(0); }
-    await doInject(ctx, A.paper, outHtmlStr, { cell: A.cell, noclick: !!A.noclick, keep: !!A.keep });
+    await doInject(ctx, A.paper, outHtmlStr, { cell: A.cell, noclick: !!A.noclick, keep: !!A.keep, split: !!A.split });
   } else if (cmd === "dump" || cmd === "api") {
     const p = await sitePage(ctx);
     let api = A.path;
@@ -809,6 +817,104 @@ async function main() {
   // 绝不 browser.close()：CDP 连接上它会真的关掉用户的 Edge。
   // 只退出本进程，连接随进程一起断。
   finish(out.send ? (out.send.code || 0) : 0);
+}
+
+// ===== 拆分模式：把整篇 HTML 拆成多个独立文本组件（--split）=====
+// 秀米原生稿件就是多组件；默认的整篇注入只有一个大组件，别人不好单独改某块样式。
+// 拆法：顶层块各自成组件；带 #4289EF 背景的页面容器，把它的直接子块逐个包上同样的蓝底再各自成组件，
+// 这样视觉上仍是连续一页，编辑时每个卡片/段落却是独立组件。
+const VOID_TAGS = new Set(["img", "br", "hr", "meta", "link", "input", "source", "area", "base", "col", "embed", "param", "track", "wbr"]);
+
+function splitTopLevel(html) {
+  const parts = [];
+  let depth = 0, start = -1;
+  const re = /<(\/?)([a-zA-Z][\w-]*)([^>]*?)(\/?)>/g;
+  let m;
+  while ((m = re.exec(html))) {
+    const closing = m[1] === "/";
+    const name = m[2].toLowerCase();
+    const self = m[4] === "/" || VOID_TAGS.has(name);
+    if (!closing && depth === 0) start = m.index;
+    if (!self) { if (closing) depth--; else depth++; }
+    if (depth === 0 && start >= 0) { parts.push(html.slice(start, re.lastIndex)); start = -1; }
+  }
+  if (start >= 0) parts.push(html.slice(start));
+  return parts.map((s) => s.trim()).filter(Boolean);
+}
+
+function buildSplitChunks(html) {
+  let root = String(html).trim();
+  const wrap = root.match(/^<div[^>]*>([\s\S]*)<\/div>$/i);
+  if (wrap) root = wrap[1].trim();
+  const blocks = splitTopLevel(root);
+  const out = [];
+  for (const b of blocks) {
+    const t = b.trim();
+    const head = t.slice(0, 400);
+    if (/^<section/i.test(t) && /background:\s*#4289EF/i.test(head)) {
+      const openEnd = t.indexOf(">") + 1;
+      const inner = t.slice(openEnd, t.lastIndexOf("</section>"));
+      const kids = splitTopLevel(inner);
+      kids.forEach((k, i) => {
+        const pt = i === 0 ? "padding-top:28px;" : "padding-top:1px;";
+        const pb = i === kids.length - 1 ? "padding-bottom:32px;" : "padding-bottom:1px;";
+        out.push('<section style="background:#4289EF;padding:0 16px;' + pt + pb + 'box-sizing:border-box;">' + k + '</section>');
+      });
+    } else {
+      out.push(t);
+    }
+  }
+  return out;
+}
+
+async function pageInjectSplit(p, chunks, cellIndex) {
+  return p.evaluate((o) => {
+    const chunks = o.chunks, idx = o.idx;
+    if (!window.angular || !window.angular.element) return { ok: false, why: "angular 不可用（页面没加载完？）" };
+    const els = [...document.querySelectorAll(".tn-cell-text")];
+    const cellOf = (el) => {
+      let sc = window.angular.element(el).scope(), depth = 0;
+      while (sc && depth < 12) { if (sc.cell) return sc.cell; sc = sc.$parent; depth++; }
+      return null;
+    };
+    // 组件数组挂在「组」的 cell 上（cell.items），不是文本格的 cell；沿 scope 往上找带 items 的那个
+    const hostOf = (el) => {
+      let sc = window.angular.element(el).scope(), depth = 0;
+      while (sc && depth < 14) { if (sc.cell && Array.isArray(sc.cell.items)) return sc.cell; sc = sc.$parent; depth++; }
+      return null;
+    };
+    let hit = (idx >= 0 && els[idx] && cellOf(els[idx]) || {}).type === "text" ? idx : -1;
+    if (hit < 0) for (let i = 0; i < els.length; i++) { if ((cellOf(els[i]) || {}).type === "text") { hit = i; break; } }
+    if (hit < 0) return { ok: false, why: "找不到画布文本格，共 " + els.length + " 个 .tn-cell-text" };
+    const el = els[hit], cell = hostOf(el);
+    if (!cell) return { ok: false, why: "沿 scope 没找到带 items 的组 cell", keys: Object.keys(cellOf(el) || {}) };
+
+    let base = null;
+    try { base = JSON.parse(JSON.stringify(cell.items.find((it) => it && it.txt1) || cell.items[0])); } catch (e) { }
+    const mk = (txt) => {
+      const it = base ? JSON.parse(JSON.stringify(base)) : {
+        _comp: { constraint: { opMenu: { "text-merged": false }, pose: { resize: "h" } }, pose: {}, style: {}, tplId: "paper-cp:header/1-txt-normal" },
+        txt1: { type: "text", text: "", style: { textAlign: "justify" } },
+      };
+      it._comp = it._comp || {};
+      it._comp._$uuid = "comp-" + Math.random().toString(36).slice(2, 18);
+      it._comp.constraint = { pose: { resize: "h" }, opMenu: { "text-merged": false } };
+      delete it._comp._viewport;
+      delete it._comp.$$tnEditingAttr;
+      delete it._comp.$$tnPresentAttr;
+      it.txt1 = it.txt1 || { type: "text", style: { textAlign: "justify" } };
+      it.txt1.text = txt;
+      it.txt1.style = it.txt1.style || { textAlign: "justify" };
+      delete it.$$hashKey;
+      return it;
+    };
+    cell.items.length = 0;
+    chunks.forEach((c) => cell.items.push(mk(c)));
+    try { window.angular.element(el).scope().$root.$apply(); } catch (e) { return { ok: false, why: "$apply 失败 " + e.message }; }
+    el.scrollIntoView({ block: "center", behavior: "instant" });
+    const r = el.getBoundingClientRect();
+    return { ok: true, chunks: chunks.length, cells: els.length, cell: hit, rect: { x: r.x, y: r.y, w: r.width, h: r.height } };
+  }, { chunks: chunks, idx: cellIndex });
 }
 
 async function pageInject(p, html, cellIndex) {
