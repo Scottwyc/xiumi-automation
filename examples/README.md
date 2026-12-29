@@ -1,5 +1,21 @@
 # 示例
 
+## 原生布局与动效展示
+
+[native-showcase.html](native-showcase.html) 是迁移源文件，直接在浏览器打开不会生成秀米组件。它引用秀米基础模板的四张公开编号示意图，依赖网络，未打包第三方原图。仅用于演示，正式使用请替换为有权使用的图片。
+
+先用自己的测试稿 ID 替换 `YOUR_TEST_ID`。第一条只预检，预期 22 个顶层组件、两段内嵌动画和一个 `svg-fade`。**第二条会覆盖该测试稿正文**，请先备份并确认目标。两条均禁止上传。
+
+```bash
+node scripts/xiumi.cjs migrate --paper YOUR_TEST_ID --html examples/native-showcase.html --native --no-upload --only-html
+node scripts/xiumi.cjs migrate --paper YOUR_TEST_ID --html examples/native-showcase.html --native --no-upload
+node scripts/xiumi-layout.cjs listpreview --paper YOUR_TEST_ID --width 375 --out lp-demo.png
+```
+
+在编辑器里试换一张图、双击改图注，保存重开核对其余格子。在「我的图文」预览里观察呼吸文字与蓝点，点击最后的封面，看图 2、3、4 是否展开。微信端需另测。
+
+## 普通 HTML 战报
+
 `sample-post.html` 是一份**虚构**的社团战报，结构与配色跟真实排版一致，人名全部是「张同学」「李同学」这类占位符，配图是 `make-placeholders.py` 生成的纯色渐变图。可以直接拿来试跑整条链路。
 
 ## 试跑

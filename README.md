@@ -4,6 +4,22 @@
 
 **适用条件**：一台装有 Chrome 或 Edge 的电脑，以及能在本机执行命令、支持本地 MCP 的 AI 客户端。MCP 就是让 AI 调用本机工具的连接方式。只有网页聊天窗口、不能访问电脑的 AI 无法直接安装。
 
+## 这次升级：AI 排第一版，你在秀米接着改
+
+- **原生排版**：独立单图之外，还能按标记生成双图、三图、左右图文、圆角文字卡片、边线章节标题和渐变分隔线。图片和文字分格，改图注不用重做整组图。
+- **动态效果**：已有的简单 CSS 动画可转为内嵌 SVG；想让读者点开看结果，可以用一个秀米原生的「封面淡出、展开三图」模板。两种方式不同，均需在目标平台预览。
+- **人工接手**：在秀米里换图、改字，保存后可读回支持的组件。下次让 AI 先读最新稿，别用旧 HTML 覆盖手改。
+
+复杂布局需要明确标记，不能从任意网页自动还原。请先确认本机版本支持[这八种标记](#原生可编辑块)。
+
+### 看看迁移后的样子
+
+![秀米列表预览实测：原生分栏、点击前与点击后](examples/native-showcase.png)
+
+左：双图、三图与图文分栏。中：文字卡片、内嵌动效和点击封面。右：点击后图 2、3、4 展开。图片来自秀米模板示意图，截图取自 375 px 列表预览，非微信发布效果。
+
+[查看示例 HTML](examples/native-showcase.html) · [用自己的测试稿复现](examples/README.md#原生布局与动效展示)
+
 ## 第一次用？复制这段给你的 AI
 
 ```text
@@ -25,6 +41,14 @@
 **准备一篇新稿**
 
 > 我没有 HTML。请根据我发的文章和图片，在本地排一个手机版给我看。等我确认版式、目标草稿和需要上传的图片后，再迁移到秀米。不要发布或转存。
+
+**用 v1.5.0 排一篇简单图文**
+
+> 请按下方 `data-xiumi` 规范排一篇《周末散步》。街景用双图，照片旁边放一句可编辑的图注，用圆角卡片放路线，最后点封面展开三张照片。素材不足或版本不支持时先问我。用 `migrate` 的 `onlyHtml:true`、`noUpload:true` 预检，把组件顺序和缺图清单给我，先不写稿。确认后只写指定测试稿，保存重开，在「我的图文」预览里点击检查展开效果。
+
+**我已经在秀米改过，想让 AI 继续改**
+
+> 先用 `body` 读取当前稿件，告诉我哪些内容不能完整还原。经我确认后用 `sync` 另存为新文件，不覆盖原稿。只修改我指定的段落，给我看差异，未经确认不要写回秀米。
 
 **遇到问题**：AI 找不到工具，先重连客户端；显示未登录，在专用窗口扫码；连不上浏览器，让 AI 运行 `npm run doctor`。不要重复新建草稿。
 
@@ -54,6 +78,23 @@
 - SVG SMIL 可保留；简单块的 CSS 透明度、平移、旋转、缩放按 375px 采样转 SVG，不是原生动画面板。脚本、外链样式、斜切、3D 和复杂交互不支持。
 - `listpreview` 输出多帧 `motion`，文案 PASS 不代表动画在播放。微信端还需另验。`body` / `sync` 按顺序还原支持的组件，未知模板中止；另存同步结果，勿覆盖原始 CSS。
 - 连接 CDP 后运行 `node scripts/xiumi-rich-test.cjs` 做浏览器回归，不需要登录或写稿。
+
+### 原生可编辑块
+
+用 `migrate` 的 `mode:"native"` 或 auto，保持 `split:true`。先用 `onlyHtml:true,noUpload:true` 预检。标记必须在无样式正文直接子块，按下列顺序给直接子元素；错误标记、嵌套、整篇模式及 legacy 不允许。普通 HTML 不猜测为原生布局。
+
+```html
+<section data-xiumi="chapter"><p>01 章节</p></section>
+<section data-xiumi="double"><img src="a.jpg"><img src="b.jpg"></section>
+<section data-xiumi="triple"><img src="a.jpg"><img src="b.jpg"><img src="c.jpg"></section>
+<section data-xiumi="image-text"><img src="a.jpg"><p>右侧文字</p></section>
+<section data-xiumi="text-image"><p>左侧文字</p><img src="b.jpg"></section>
+<section data-xiumi="card" style="background-color:#eef6ff;border-radius:14px;padding:16px"><p>正文</p></section>
+<section data-xiumi="divider"></section>
+<section data-xiumi="svg-fade"><img src="cover.jpg"><img src="a.jpg"><img src="b.jpg"><img src="c.jpg"></section>
+```
+
+示例本地图需预先映射。等宽列每格一张原生图或一个段落。章节用左边线标题，分隔线用渐变形状。`svg-fade` 使用秀米基础 SVG 66357 的 flow-canvas/overlap 结构，第一图为点击层，后三图为展开内容，建议方图。不是通用模板导入器。`sync` 回读为上述语义 HTML，保留槽内容及卡片三项样式；不是视觉副本，不保留自定义列宽、裁剪、链接、字体面板或动效参数，重新迁移会恢复模板默认值。验收需在列表预览点击封面，不能仅看静态截图。
 
 ## 能做什么
 
@@ -173,7 +214,7 @@ scripts/
   xiumi_mcp_selftest.cjs    协议级自检
 skills/xiumi-migrate/       给 AI agent 的 skill 说明（可放进 Qwen Code skills 目录）
 docs/                       原理、命令参考、版式规范、踩坑清单
-examples/                   一份虚构社团的战报模板，可直接 migrate 试跑
+examples/                   原生排版与动效展示、普通 HTML 示例及试跑说明
 ```
 
 ## 平台支持
