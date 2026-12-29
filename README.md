@@ -7,8 +7,8 @@
 ## 第一次用？复制这段给你的 AI
 
 ```text
-请帮我安装秀米助手：https://github.com/Scottwyc/xiumi-automation/tree/feat/native-motion
-请使用链接对应的 feat/native-motion 分支，先读根目录 AGENTS.md，确认我用的 AI 客户端。
+请帮我安装秀米助手：https://github.com/Scottwyc/xiumi-automation
+请使用默认的 main 分支，先读根目录 AGENTS.md，确认我用的 AI 客户端。
 帮我检查环境、生成本机配置。改配置前先告诉我改哪个文件，等我确认；不要覆盖其他工具。
 需要扫码时停下来叫我。重连后请从客户端实际调用 xiumi 的 ping 和 status。
 这次只安装和检查，不要新建、修改、上传或发送任何内容。用一句话告诉我下一步做什么。
@@ -108,7 +108,7 @@
 安装与自检：
 
 ```bash
-git clone -b feat/native-motion https://github.com/Scottwyc/xiumi-automation.git
+git clone https://github.com/Scottwyc/xiumi-automation.git
 cd xiumi-automation
 npm install --ignore-scripts
 npm run --silent setup  # 只输出本机配置，按下节接入客户端
