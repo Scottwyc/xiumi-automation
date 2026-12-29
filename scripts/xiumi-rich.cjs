@@ -127,6 +127,16 @@ async function compile(ctx, source, split) {
         const cells=[...n.childNodes].filter(e=>e.nodeType===1 || e.nodeType===3 && e.textContent.trim());
         const shape=cells.map(e=>e.tagName==='IMG'?'i':e.tagName==='P' && !e.querySelector('img,svg')?'t':'?').join('');
         const forms=new Map(Object.entries({double:'ii',triple:'iii','image-text':'it','text-image':'ti',card:'t',chapter:'t',divider:'','svg-fade':'iiii'}));
+        if(kind==='template'){
+          if(!/^[1-9]\d{0,8}$/.test(n.dataset.id)||!/^t*i*$/.test(shape))throw Error('Invalid template id or slots');
+          return {kind,id:Number(n.dataset.id),cells:cells.map(e=>e.tagName==='IMG'?{src:e.getAttribute('src')}:{text:e.outerHTML})};
+        }
+        if(kind==='overlay'){
+          if(!/^it+$/.test(shape))throw Error('Invalid native slots: overlay');
+          const offsets=['x','y'].map(k=>n.dataset[k]??'12');
+          if(offsets.some(s=>!/^\d{1,2}(?:\.\d+)?$/.test(s)||Number(s)>80))throw Error('Invalid overlay offset');
+          return {kind,x:+offsets[0],y:+offsets[1],cells:[{src:cells[0].getAttribute('src')},...cells.slice(1).map(e=>({text:e.outerHTML}))]};
+        }
         if(forms.get(kind)!==shape) throw Error('Invalid native slots: '+kind+' '+shape);
         const {backgroundColor,borderRadius,padding}=n.style;
         return {kind,backgroundColor,borderRadius,padding,cells:cells.map(e=>e.tagName==='IMG'?{src:e.getAttribute('src')}:{text:e.outerHTML})};
@@ -164,6 +174,17 @@ function native(slot, plan=[]) {
     return component(`<img src="${url.replace(/&/g,'&amp;')}">`);
   });
   const margin={marginTop:'10px',marginBottom:'10px'};
+  if(kind==='overlay'){
+    const src=items.shift().img1.src;
+    if(/[()'\\]/.test(src))throw Error('Encode special characters in overlay URL');
+    const panel=row([items[0]]);
+    panel.col1.items=items;
+    Object.assign(panel._comp.style,{marginLeft:slot.x+'%',marginTop:slot.y+'%',marginRight:'6%',marginBottom:'28%'});
+    Object.assign(panel.col1.style,{backgroundColor:'rgba(255, 255, 255, 0.85)',padding:'12px',borderRadius:'8px',boxSizing:'border-box'});
+    const r=row([panel]);
+    Object.assign(r.col1.style,{backgroundImage:`url(${src})`,backgroundSize:'cover',backgroundPosition:'50% 50%',backgroundRepeat:'no-repeat',backgroundAttachment:'scroll'});
+    return r;
+  }
   if(kind==='card')return {_comp:{...meta('card/001-cd1-base',margin,{'group-cell-merged':true}),aux:{bdc1:{type:'color',value:'transparent'}}},col1:group(items,{backgroundColor:slot.backgroundColor||'rgb(235, 245, 255)',borderRadius:slot.borderRadius||'14px',padding:slot.padding||'16px',borderWidth:'0px',borderStyle:'solid'})};
   if(kind==='divider')return {_comp:{...meta('other/000-base-line',margin),aux:{bgc1:{type:'color',supportGradient:'true',value:'linear-gradient(90deg, transparent, #4289ef, transparent)'}}},line1:{type:'shape',style:{height:'2px'}}};
   if(kind==='chapter'){
@@ -197,9 +218,48 @@ function matches(a,b){
   return Object.keys(a).filter(k=>/^col\d+$/.test(k)).every(k=>{
     const x=a[k],y=b[k];
     if(x.type!==y?.type || x.items.length!==y.items?.length)return false;
+    const bg=s=>s?.replace(/https?:|["'\s]/g,'');
+    if(bg(x.style?.backgroundImage)!==bg(y.style?.backgroundImage))return false;
     for(const key of ['padding','borderRadius','backgroundColor','borderLeftWidth'])if(x.style[key] && x.style[key]!==y.style?.[key])return false;
     if(x.svgAnim){const u=x.svgAnim[0],v=y.svgAnim?.[0];if(url(u.image)!==url(v?.image)||u.begin!==v.begin||u.animationItems.some((t,i)=>t.type!==v.animationItems?.[i]?.type || t.dur!==v.animationItems[i].dur))return false;}
     return x.items.every((it,i)=>matches(it,y.items[i]));
   });
 }
-module.exports={compile,component,native,matches};
+async function templates(ctx,slots){
+  const ids=[...new Set(slots.filter(s=>s?.kind==='template').map(s=>s.id))];
+  const result=new Map();
+  if(!ids.length)return result;
+  for(const page of ctx.pages()){
+    if(!/^https:\/\/xiumi\.us\/studio\/v5#\/paper\//.test(page.url()))continue;
+    const rows=await page.evaluate(ids=>{
+      const out=[];
+      for(const el of document.querySelectorAll('[ng-repeat*="tpl in tnDataList"]')){
+        const t=window.angular?.element(el).scope()?.tpl;
+        if(ids.includes(t?.template_id)&&t.level===1&&t.accessibility_text==='Public'&&t.matrix?.length){
+          out.push([t.template_id,JSON.parse(JSON.stringify(t.matrix,(k,v)=>k.includes('$')?undefined:v))]);
+        }
+      }
+      return out;
+    },ids);
+    for(const [id,matrix] of rows)result.set(id,matrix);
+  }
+  for(const id of ids)if(!result.has(id))throw Error('Open the editor sidebar and load Public level 1 template '+id);
+  return result;
+}
+function fill(slot,matrices,plan=[]){
+  const tree=structuredClone(matrices.get(slot.id));
+  const texts=[],images=[];
+  function visit(item){
+    if(!/^paper-cp:(layout\/(row1-r1c[123]|wrapper-flex|fixed)|header\/1-txt-normal|image\/img-autowidth|other\/101-round|2018-2-28\/23)$/.test(item._comp?.tplId))throw Error('Unsupported template component '+item._comp?.tplId);
+    if(item.txt1)texts.push(item.txt1);
+    if(item.img1)images.push(item.img1);
+    for(const [k,c] of Object.entries(item))if(/^col\d+$/.test(k))c.items.forEach(visit);
+  }
+  tree.forEach(visit);
+  for(const c of slot.cells){
+    if(c.text){if(!texts.length)throw Error('Too many template paragraphs');texts.shift().text=c.text;}
+    else {if(!images.length)throw Error('Too many template images');images.shift().src=native({kind:'double',cells:[c,c]},plan).col1.items[0].img1.src;}
+  }
+  return tree;
+}
+module.exports={compile,component,native,matches,templates,fill};

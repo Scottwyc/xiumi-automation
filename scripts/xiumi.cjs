@@ -709,6 +709,7 @@ async function main() {
     if(A.legacy && /data-xiumi\s*=/i.test(source))throw Error('Native markers require native mode');
     const useRich = !A.legacy && (A.native || /data-xiumi\s*=/i.test(source) || /<style\b|<svg\b|@keyframes|animation\s*[:-]|<script\b|<link\b/i.test(source));
     const compiled = useRich ? await rich.compile(ctx, source, !A['no-split']) : null;
+    const matrices=await rich.templates(ctx,compiled?.slots||[]);
     const frag = compiled ? compiled.parts.join('') : toFragment(source);
     let map = {};
     if (A.map && fs.existsSync(A.map)) { try { map = JSON.parse(fs.readFileSync(A.map, "utf8").replace(/^\uFEFF/, "")); } catch (e) { say("映射读取失败 " + e.message); } }
@@ -765,8 +766,9 @@ async function main() {
     }
     const parts = compiled ? compiled.parts.map(part => plan.reduce((s, pl) => pl.url ? s.split(pl.ref).join(pl.url) : s, part)) : (A['no-split'] ? [outHtmlStr] : buildSplitChunks(outHtmlStr));
     const slots=compiled?.slots||[];
-    const chunks = A.legacy ? null : parts.map((s,i) => slots[i] ? rich.native(slots[i],plan) : A['no-split'] ? s : rich.component(s));
-    out.migrate.components = (chunks || parts).map((c,i) => slots[i]?.kind || (c.img1 ? 'image' : /<svg\b/i.test(c) ? 'svg-text' : 'text'));
+    const groups=parts.map((s,i)=>slots[i]?.kind==='template' ? rich.fill(slots[i],matrices,plan) : [slots[i] ? rich.native(slots[i],plan) : A['no-split'] ? s : rich.component(s)]);
+    const chunks = A.legacy ? null : groups.flat();
+    out.migrate.components = groups.flatMap((group,i)=>group.map(c=>slots[i]?.kind==='template'?'template:'+slots[i].id:slots[i]?.kind || (c.img1 ? 'image' : /<svg\b/i.test(c) ? 'svg-text' : 'text')));
     say('components='+JSON.stringify(out.migrate.components)+' converted='+ (compiled?.converted || 0)+' animations='+(compiled?.animations || 0));
     if (A['only-html']) finish(0);
     await doInject(ctx, A.paper, outHtmlStr, { cell: A.cell, noclick: !!A.noclick, keep: !!A.keep, split: !A['no-split'], chunks });
