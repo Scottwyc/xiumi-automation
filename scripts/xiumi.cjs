@@ -116,7 +116,9 @@ function collectImgRefs(html) {
   const reSrc = /<img[^>]+src\s*=\s*["']([^"']+)["']/gi;
   while ((m = reSrc.exec(html))) refs.add(m[1]);
   const reUrl = /url\(\s*["']?([^"')]+)["']?\s*\)/gi;
-  while ((m = reUrl.exec(html))) refs.add(m[1]);
+  while ((m = reUrl.exec(html))) if (!m[1].startsWith('#')) refs.add(m[1]);
+  const svgImage = /<image\b[^>]*?\s(?:xlink:)?href\s*=\s*["']([^"']+)["']/gi;
+  while ((m = svgImage.exec(html))) if (!m[1].startsWith('#')) refs.add(m[1]);
   return [...refs];
 }
 function isRemoteRef(ref) { return /^(https?:)?\/\//i.test(ref) || /^data:/i.test(ref); }
@@ -191,7 +193,11 @@ async function doInject(ctx, paperId, html, opts) {
   if (!p) { p = await openPaper(ctx, paperId); opened = true; say("自己打开了编辑器页 " + paperId); }
   await p.bringToFront();
   // 默认拆分；--no-split 用整篇一个组件。两种模式都重建 items，避免旧组件残留。
-  const chunks = opts.split ? buildSplitChunks(html) : [html];
+  const chunks = opts.chunks || (opts.split ? buildSplitChunks(html) : [html]);
+  if (opts.chunks && (await p.evaluate(() => /是否恢复|没有保存到服务器/.test(document.body.innerText)))) {
+    if (opened) await p.close();
+    throw Error('Recovery dialog: resolve manually before migration');
+  }
   say(opts.split ? ("拆分模式：将写入 " + chunks.length + " 个独立组件") : "整篇模式：将写入 1 个组件");
   const cellIdx = Number(opts.cell === undefined ? -1 : opts.cell);
   let inj = await pageInjectSplit(p, chunks, cellIdx);
@@ -204,7 +210,7 @@ async function doInject(ctx, paperId, html, opts) {
   say("inject=" + JSON.stringify(inj));
   if (!inj.ok) { if (opened && !opts.keep) await p.close().catch(() => { }); finish(1); }
   await p.waitForTimeout(2000);
-  if (opts.noclick) { out.click = { clicked: false, why: "noclick" }; say("skip click (noclick)"); }
+  if (opts.noclick || inj.directOnly) { out.click = { clicked: false, why: "noclick" }; say("skip click (noclick)"); }
   else {
     const r = inj.rect;
     const vp = p.viewportSize() || { width: 1280, height: 800 };
@@ -225,7 +231,7 @@ async function doInject(ctx, paperId, html, opts) {
   await p.keyboard.press("Control+s");
   say("saved (Ctrl+S)");
   await p.waitForTimeout(7000);
-  out.persist = await verifyPersist(p, paperId, html);
+  out.persist = await verifyPersist(p, paperId, html, opts.chunks);
   if (opts.split && out.persist && out.persist.comps !== chunks.length) {
     say("警告：组件数 " + out.persist.comps + " 与拆分块数 " + chunks.length + " 不一致（可能被秀米合并）");
   }
@@ -697,7 +703,11 @@ async function main() {
     if (!A.paper || !A.html) throw new Error("migrate 需要 --paper 和 --html <本地html> [--map <json>] [--out <html>]");
     const htmlPath = path.resolve(A.html);
     const dir = path.dirname(htmlPath);
-    const frag = toFragment(fs.readFileSync(htmlPath, "utf8"));
+    const source = fs.readFileSync(htmlPath, 'utf8');
+    const rich = require('./xiumi-rich.cjs');
+    const useRich = !A.legacy && (A.native || /<style\b|<svg\b|@keyframes|animation\s*[:-]|<script\b|<link\b/i.test(source));
+    const compiled = useRich ? await rich.compile(ctx, source, !A['no-split']) : null;
+    const frag = compiled ? compiled.parts.join('') : toFragment(source);
     let map = {};
     if (A.map && fs.existsSync(A.map)) { try { map = JSON.parse(fs.readFileSync(A.map, "utf8").replace(/^\uFEFF/, "")); } catch (e) { say("映射读取失败 " + e.message); } }
 
@@ -711,7 +721,7 @@ async function main() {
       const name = path.basename(abs);
       if (map[name]) { plan.push({ ref, name, url: map[name], action: "reuse" }); continue; }
       if (fs.existsSync(abs)) {
-        if (A["no-upload"]) { plan.push({ ref, name, action: "missing", why: "不在映射里且带了 --no-upload" }); continue; }
+        if (A['only-html'] || A['no-upload']) { plan.push({ ref, name, action: "missing", why: "不在映射里且带了 --no-upload" }); continue; }
         needUpload.push(abs); plan.push({ ref, name, abs, action: "upload" });
       } else plan.push({ ref, name, action: "missing", why: "本地文件不存在 " + abs });
     }
@@ -751,8 +761,13 @@ async function main() {
       say("中止：还有本地图片没换成图床URL，注入进去就是裂图。补齐图片或 --map 再跑。");
       finish(3);
     }
-    if (A["only-html"]) { say("--only-html：只出秀米化正文，不注入。"); finish(0); }
-    await doInject(ctx, A.paper, outHtmlStr, { cell: A.cell, noclick: !!A.noclick, keep: !!A.keep, split: !A["no-split"] });
+    const parts = compiled ? compiled.parts.map(part => plan.reduce((s, pl) => pl.url ? s.split(pl.ref).join(pl.url) : s, part)) : (A['no-split'] ? [outHtmlStr] : buildSplitChunks(outHtmlStr));
+    const chunks = A.legacy ? null : parts.map(s => A['no-split'] ? s : rich.component(s));
+    out.migrate.components = (chunks || parts).map(c => c.img1 ? 'image' : /<svg\b/i.test(c) ? 'svg-text' : 'text');
+    say('components='+JSON.stringify(out.migrate.components)+' converted='+ (compiled?.converted || 0)+' animations='+(compiled?.animations || 0));
+    if (A['only-html']) finish(0);
+    await doInject(ctx, A.paper, outHtmlStr, { cell: A.cell, noclick: !!A.noclick, keep: !!A.keep, split: !A['no-split'], chunks });
+    if (!out.persist?.ok) finish(4);
   } else if (cmd === "dump" || cmd === "api") {
     const p = await sitePage(ctx);
     let api = A.path;
@@ -912,12 +927,22 @@ async function pageInjectSplit(p, chunks, cellIndex) {
       delete it.$$hashKey;
       return it;
     };
-    cell.items.length = 0;
-    chunks.forEach((c) => cell.items.push(mk(c)));
+    const slot = document.querySelector('.tn-working-pallet .tn-comp-slot.tn-child-position-static');
+    const host = slot && window.angular.element(slot).scope().cell;
+    if (!Array.isArray(host?.items)) return {ok:false,why:'Missing editor layer'};
+    if (base?._comp?.tplId !== 'paper-cp:header/1-txt-normal') base=null;
+    const next = chunks.map(c => {
+      if (typeof c === 'string') return mk(c);
+      c._comp._$uuid='comp-'+Math.random().toString(36).slice(2);
+      return c;
+    });
+    if (!next.length) return {ok:false,why:'Empty migration'};
+    host.items.splice(0,host.items.length,...next);
     try { window.angular.element(el).scope().$root.$apply(); } catch (e) { return { ok: false, why: "$apply 失败 " + e.message }; }
-    el.scrollIntoView({ block: "center", behavior: "instant" });
-    const r = el.getBoundingClientRect();
-    return { ok: true, chunks: chunks.length, cells: els.length, cell: hit, rect: { x: r.x, y: r.y, w: r.width, h: r.height } };
+    const fresh = [...slot.querySelectorAll('.tn-cell-text')].find(n => !n.querySelector('svg,img') && n.innerText.trim());
+    fresh?.scrollIntoView({block:'center',behavior:'instant'});
+    const r = (fresh || slot).getBoundingClientRect();
+    return { ok: true, directOnly: !fresh, chunks: chunks.length, cells: els.length, cell: hit, rect: { x: r.x, y: r.y, w: r.width, h: r.height } };
   }, { chunks: chunks, idx: cellIndex });
 }
 
@@ -947,7 +972,7 @@ async function pageInject(p, html, cellIndex) {
 }
 
 // 存盘后回读稿子 JSON，确认内联样式真的落下来了（粘贴会被剥样式，这步是判据）
-async function verifyPersist(p, paperId, html) {
+async function verifyPersist(p, paperId, html, chunks) {
   const probe = ["#4289EF", "#246CFC", "#EF9456", "#FFF1B1"].filter((c) => html.toUpperCase().includes(c.toUpperCase()));
   const meta = await p.evaluate(async (id) => (await (await fetch("/api/shows/" + id + "?include=showTags", { credentials: "include" })).text()), paperId);
   const dp = (meta.match(/xmi\/[^"'\\]+\.json/) || [])[0];
@@ -963,7 +988,13 @@ async function verifyPersist(p, paperId, html) {
   const stuck = probe.filter((c) => inQi.includes(c.toUpperCase()));
   // 只看 raw JSON 有没有样式会假通过：内容落在 _qiBlock 时编辑器重开和列表预览都是空的
   return {
-    ok: items.length > 0 && stuck.length === 0 && (probe.length === 0 || found.length === probe.length),
+    ok: items.length > 0 && stuck.length === 0 && (chunks ? items.length === chunks.length && chunks.every((c,i) => {
+      const it = items[i];
+      if (c.img1) return it.img1?.src?.replace(/^https?:/,'') === c.img1.src.replace(/^https?:/,'');
+      const signature = s => JSON.stringify([s.replace(/<[^>]+>|&nbsp;|\s/g,''), (s.match(/<img\b/gi)||[]).length, (s.match(/<animate(?:Motion|Transform)?\b/gi)||[]).length]);
+      return !!it.txt1 && signature(it.txt1.text) === signature(c);
+    }) : found.length === probe.length),
+    types: items.map(it=>it._comp.tplId),
     comps: items.length, qiBlock: qi.length, probed: probe, foundInComps: found, stuckInQiBlock: stuck, data_path: dp
   };
 }

@@ -189,7 +189,9 @@ const HANDLERS = {
     if (a.map) args.push("--map", String(a.map));
     if (a.out) args.push("--out", String(a.out));
     if (a.onlyHtml) args.push("--only-html");
-    if (a.noUpload) args.push("--no-upload");
+    if (a.noUpload || a.onlyHtml) args.push("--no-upload");
+    if (a.mode === 'native') args.push('--native');
+    if (a.mode === 'legacy') args.push('--legacy');
     if (a.cell !== undefined && a.cell !== null) args.push("--cell", String(a.cell));
     if (a.noclick) args.push("--noclick");
     if (a.keep) args.push("--keep");
@@ -361,6 +363,10 @@ const TOOLS = [
   { name: "new", description: "【写操作】新建一篇图文，返回编辑链接；数字 show_id 要等首次保存后才有。会占用账号配额，用前先跟用户确认。", inputSchema: { type: "object", properties: {} } },
   { name: "close", description: "【写操作】关掉标签页：按 paper 关这篇稿子的标签，或 blank 关空白标签。只关匹配的，绝不关别人的页面、绝不关整个浏览器。", inputSchema: { type: "object", properties: { paper: { type: "string", description: "要关闭的稿子 show_id" }, blank: { type: "boolean", description: "true 则关 about:blank 空白标签" } } } },
 ];
+
+const migration = TOOLS.find(t => t.name === 'migrate');
+migration.inputSchema.properties.mode = { type:'string', enum:['auto','native','legacy'], description:'auto 自动识别样式表、动效和独立图片；native 强制 DOM 分块；legacy 使用旧文本拆分，会丢失头部样式。' };
+migration.description += ' 支持 SVG SMIL、部分 CSS 透明度/平移/旋转/缩放动画及通栏原生图片；仅处理可信 HTML。';
 
 // ---------- 主循环 ----------
 async function handle(msg) {

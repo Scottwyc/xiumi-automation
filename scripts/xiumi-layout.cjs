@@ -112,7 +112,17 @@ async function serverText(p, id) {
     const L = d.cubes[0].pages[0].layers[0];
     const items = (L.comps && L.comps.items) || [];
     const qi = (L._qiBlock && L._qiBlock.items) || [];
-    return { path: dp, n: items.length, texts: items.map((it) => (it.txt1 || {}).text || ""), qiN: qi.length, qiTexts: qi.map((it) => (it.txt1 || {}).text || ""), cover: d.cover || null, title: d.title || null };
+    const unsupported = [];
+    const texts = items.map((it,i) => {
+      if (it._comp?.tplId === 'paper-cp:header/1-txt-normal' && typeof it.txt1?.text === 'string') return it.txt1.text;
+      if (it._comp?.tplId === 'paper-cp:image/img-autowidth' && it.img1?.src) {
+        const img=document.createElement('img'); img.setAttribute('src',it.img1.src); img.style.width=it.img1.style?.width || '100%'; img.style.display='block';
+        for(const k of ['marginTop','marginBottom']) if(parseFloat(it._comp.style?.[k]))img.style[k]=it._comp.style[k];
+        return img.outerHTML;
+      }
+      unsupported.push([i,it._comp?.tplId]); return '';
+    });
+    return { path: dp, n: items.length, texts, unsupported, qiN: qi.length, qiTexts: qi.map((it) => (it.txt1 || {}).text || ''), cover: d.cover || null, title: d.title || null };
   }, id);
 }
 
@@ -199,7 +209,8 @@ async function main() {
     if (!A.paper) throw new Error("body 需要 --paper");
     const p = await ctx.pages().find((x) => isSite(x.url())) || await openPaper(ctx, A.paper);
     OUT.server = await serverText(p, A.paper);
-    const one = OUT.server.texts[0] || "";
+    if (OUT.server.unsupported.length) throw Error('Unsupported components: '+JSON.stringify(OUT.server.unsupported));
+    const one = OUT.server.texts.join('');
     if (A.out) { fs.writeFileSync(A.out, one, "utf8"); OUT.wrote = A.out; }
     say("items=" + OUT.server.n + " _qiBlock=" + OUT.server.qiN + " qiReal=" + qiReal(OUT.server).length + " bytes=" + one.length + " cover=" + OUT.server.cover + (A.out ? " -> " + A.out : ""));
     OUT.checks = {
@@ -303,6 +314,13 @@ async function main() {
     OUT.previewChecks = checks.map((t) => ({ t: t, hit: OUT.previewText.indexOf(t) >= 0 }));
     OUT.previewChecks.forEach((c) => say((c.hit ? "HIT  " : "MISS ") + c.t));
     OUT.previewPass = !checks.length || OUT.previewChecks.every((c) => c.hit);
+    OUT.motion = await p2.evaluate(async () => {
+      const read = () => ({ css: document.getAnimations().filter(a => a.animationName).map(a => [a.animationName, a.currentTime, getComputedStyle(a.effect.target).opacity]), svg: [...document.querySelectorAll('svg animate,svg animateTransform,svg animateMotion')].map(a => [a.getAttribute('attributeName'), a.targetElement?.getBoundingClientRect().x, a.targetElement && getComputedStyle(a.targetElement).opacity]) });
+      const frames = [read()];
+      if (frames[0].css.length || frames[0].svg.length) for (const delay of [257, 418]) { await new Promise(r => setTimeout(r, delay)); frames.push(read()); }
+      return frames;
+    });
+    say('motion=' + JSON.stringify(OUT.motion).slice(0, 1000));
     if (A.out) {
       const f = String(A.out).replace(/\.png$/i, "") + ".png";
       await p2.screenshot({ path: f, fullPage: true }).then(() => { OUT.shot = f; say("shot -> " + f); }).catch((e) => say("shot fail " + e.message));
@@ -333,9 +351,8 @@ async function main() {
     const p = await ctx.pages().find((x) => isSite(x.url())) || await openPaper(ctx, A.paper);
     const srv = await serverText(p, A.paper);
     OUT.items = srv.n; OUT.dataPath = srv.path; OUT.qiBlock = srv.qiN;
-    if (qiReal(srv).length) say("警告：正文还有 " + srv.qiN + " 项在 _qiBlock 里，列表预览不会渲染它，先跑 save 升级");
-    if (srv.n !== 1) say("警告：comps.items=" + srv.n + "（正常应为 1，可能被误插模板），仍按 items[0] 同步");
-    let html = srv.texts[0] || "";
+    if (qiReal(srv).length || srv.unsupported.length || !srv.texts.join('').trim()) throw Error('Incomplete body; refusing sync: '+JSON.stringify(srv.unsupported));
+    let html = srv.texts.join('');
     let map = {};
     if (A.map) { try { map = JSON.parse(fs.readFileSync(A.map, "utf8").replace(/^\uFEFF/, "")); } catch (e) { say("映射读取失败 " + e.message); } }
     let back = 0;

@@ -1,0 +1,137 @@
+'use strict';
+
+async function compile(ctx, source, split) {
+  const p = await ctx.newPage();
+  try {
+    await p.setViewportSize({ width: 375, height: 900 });
+    await p.route('**/*', r => r.abort());
+    await p.setContent(`<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';base-uri 'none';form-action 'none'"><body style="margin:0">`);
+    return await p.evaluate(({source, split}) => {
+      const doc = new DOMParser().parseFromString(source, 'text/html');
+      if (doc.querySelector('script,iframe,object,embed,base,link,meta[http-equiv],form,canvas,video,audio,template') || /@import/i.test(source)) throw Error('Unsupported active content or external stylesheet');
+      for (const e of doc.querySelectorAll('*')) for (const a of e.attributes) {
+        if (/^(on|ng-|data-ng-|srcdoc|srcset)/i.test(a.name) || /^(javascript|vbscript):/i.test(a.value.replace(/\s/g,'')) || /^(href|src|style|on.*)$/i.test(e.getAttribute('attributeName') || '')) throw Error('Unsupported attribute: '+a.name);
+      }
+      document.head.append(...doc.head.querySelectorAll('style'));
+      document.body.replaceChildren(...doc.body.childNodes);
+      for (const a of doc.body.attributes) document.body.setAttribute(a.name,a.value);
+      const rules = [];
+      function collect(list) {
+        for (const r of list) {
+          if (r instanceof CSSStyleRule) rules.push(r);
+          else if (r instanceof CSSMediaRule && matchMedia(r.conditionText).matches) collect(r.cssRules);
+        }
+      }
+      for (const s of document.styleSheets) collect(s.cssRules);
+      const root = document.body, all = [root,...root.querySelectorAll('*:not(style)')];
+      const animations = document.getAnimations().filter(a=>a instanceof CSSAnimation);
+      const plans = [], styled = [];
+      for (const e of all) {
+        const cs = getComputedStyle(e);
+        const props = new Set();
+        for (const r of rules) if (e.matches(r.selectorText)) for (const k of r.style) if (!k.startsWith('animation')) props.add(k);
+        if (cs.animationName !== 'none' && !animations.some(a=>a.effect.target===e)) throw Error('Missing or inactive keyframes: '+cs.animationName);
+        styled.push([e,[...props].map(k=>[k,cs.getPropertyValue(k)])]);
+      }
+      for (const a of animations) {
+        const fx=a.effect, e=fx.target, t=fx.getTiming(), keys=fx.getKeyframes();
+        const attrs=[...new Set(keys.flatMap(k=>Object.keys(k)))].filter(k=>!['offset','computedOffset','easing','composite'].includes(k));
+        const alternate=t.direction.startsWith('alternate');
+        if (!attrs.length || attrs.some(k=>!['opacity','transform'].includes(k)) || e===root || fx.pseudoElement || !t.duration || t.delay<0 || a.playState==='paused' || (alternate && t.iterations!==Infinity) || animations.filter(b=>b.effect.target===e).length!==1) throw Error('Unsupported motion: '+a.animationName+' '+attrs);
+        const box=[e.offsetWidth,e.offsetHeight];
+        const values={};
+        a.pause();
+        const duration=t.duration*(alternate?2:1);
+        const steps=Math.min(120,Math.max(30,Math.ceil(duration/32)));
+        for(let i=0;i<=steps;i++) {
+          a.currentTime=t.delay+Math.min(duration-0.001,duration*i/steps);
+          const cs=getComputedStyle(e);
+          for(const k of attrs) {
+            let v=cs[k];
+            if(k==='transform') {
+              const m=new DOMMatrix(v==='none'?undefined:v);
+              if(!m.is2D) throw Error('3D motion unsupported');
+              const [x,y]=cs.transformOrigin.split(' ').map(parseFloat);
+              const z=new DOMMatrix().translate(x,y).multiply(m).translate(-x,-y);
+              v='matrix('+[z.a,z.b,z.c,z.d,z.e,z.f].map(n=>+n.toFixed(4)).join(' ')+')';
+            }
+            (values[k] ||= []).push(v);
+          }
+        }
+        plans.push({e,box,values,t,duration,alternate});
+      }
+      root.querySelectorAll('style').forEach(e=>e.remove());
+      document.head.querySelectorAll('style').forEach(e=>e.remove());
+      for(const [e,props] of styled) {
+        for(const [k,v] of props) if(v) e.style.setProperty(k,v);
+        for(const k of [...e.style]) if(k.startsWith('animation')) e.style.removeProperty(k);
+      }
+      const svgEl = tag=>document.createElementNS('http://www.w3.org/2000/svg',tag);
+      for(const {e,box:[w,h],values,t,duration,alternate} of plans.reverse()) {
+        let target=e;
+        if(!(e instanceof SVGElement)) {
+          if(!w||!h||e.matches('img')||e.querySelector('img')||getComputedStyle(e).display!=='block') throw Error('Animated HTML needs a measurable block without images');
+          const svg=svgEl('svg'), fo=svgEl('foreignObject'); target=svgEl('g');
+          svg.setAttribute('viewBox',`0 0 ${w} ${h}`); svg.style.cssText=`display:block;width:${w}px;max-width:100%;overflow:visible;margin:${getComputedStyle(e).margin}`;
+          fo.setAttribute('width',w);fo.setAttribute('height',h);fo.style.overflow='visible';
+          e.replaceWith(svg);svg.append(target);target.append(fo);fo.append(e);e.style.margin='0';e.setAttribute('xmlns','http://www.w3.org/1999/xhtml');
+        }
+        for(const [k,vs] of Object.entries(values)) {
+          const transform=k==='transform';
+          const anim=svgEl(transform?'animateTransform':'animate');
+          const attrs={attributeName:k,values:vs.join(';'),dur:duration+'ms',begin:t.delay+'ms',repeatCount:alternate||t.iterations===Infinity?'indefinite':String(t.iterations),fill:['both','forwards'].includes(t.fill)?'freeze':'remove'};
+          target.append(anim);
+          if(transform) {
+            const matrices=vs.map(v=>v.slice(7,-1).split(' ').map(Number));
+            attrs.type='translate';attrs.values=matrices.map(m=>m.slice(4).join(' ')).join(';');
+            let angle=0;
+            const rotations=[], scales=[];
+            for(const [a,b,c,d] of matrices) {
+              const sx=Math.hypot(a,b), sy=Math.hypot(c,d);
+              if(Math.abs(a*c+b*d)>0.0002*(1+sx+sy)) throw Error('Skew transform unsupported');
+              if(sx) {
+                let deg=Math.atan2(b,a)*180/Math.PI;
+                deg+=360*Math.round((angle-deg)/360);
+                angle=deg;
+              }
+              rotations.push(+angle.toFixed(4));
+              scales.push([+sx.toFixed(4),+(a*d-b*c<0?-sy:sy).toFixed(4)].join(' '));
+            }
+            for(const [type,seq,identity] of [['rotate',rotations,0],['scale',scales,'1 1']]) {
+              if(seq.every(v=>v===identity)) continue;
+              const extra=svgEl('animateTransform');
+              for(const [key,value] of Object.entries({...attrs,type,values:seq.join(';'),additive:'sum'})) extra.setAttribute(key,value);
+              target.append(extra);
+            }
+          }
+          if(t.delay && ['both','backwards'].includes(t.fill)) target.setAttribute(k,vs[0]);
+          for(const [key,value] of Object.entries(attrs))anim.setAttribute(key,value);
+        }
+      }
+      let container=root;
+      while(container.children.length===1 && container.firstElementChild.matches('div:not([style]),section:not([style]),main:not([style]),article:not([style])') && ![...container.childNodes].some(n=>n.nodeType===3&&n.textContent.trim()))container=container.firstElementChild;
+      const nodes=[...container.childNodes].filter(n=>n.nodeType===1||n.nodeType===3&&n.textContent.trim());
+      const parts=[];
+      for(const n of nodes) {
+        if(n.nodeType===3){const p=document.createElement('p');p.textContent=n.textContent;parts.push(p.outerHTML)}
+        else parts.push(n.outerHTML);
+      }
+      if(!parts.length)throw Error('Empty article');
+      const bodyStyle=root.style.cssText.replace(/^margin: 0px; ?/,'');
+      if(bodyStyle){const wrap=document.createElement('section');wrap.style.cssText=bodyStyle;wrap.innerHTML=parts.join('');parts.splice(0,parts.length,wrap.outerHTML)}
+      return {parts:split?parts:[parts.join('')],converted:plans.length,animations:root.querySelectorAll('animate,animateTransform,animateMotion').length};
+    },{source,split});
+  } finally {await p.close();}
+}
+
+function component(html) {
+  const image=html.trim().replace(/^<(p|div|section)>\s*(<img\s+[^<>]*>)\s*<\/\1>$/i,'$2');
+  const match=image.match(/^<img\s+([^<>]*)>$/i);
+  if(!match)return html;
+  const src=match[1].match(/(?:^|\s)src="((?:https?:)?\/\/[^"<>]+)"/i);
+  const extra=match[1].replace(/\b(?:src|class|alt|style)="[^"]*"/gi,'').trim();
+  const style=(match[1].match(/\bstyle="([^"]*)"/)||[])[1]||'';
+  if(!src||extra||style.replace(/(?:width:\s*100%|display:\s*block|height:\s*auto|max-width:\s*100%)\s*;?/gi,'').trim())return html;
+  return {_comp:{tplId:'paper-cp:image/img-autowidth',constraint:{opMenu:{'crop-image-merged':true},pose:{resize:'h'}},style:{textAlign:'center',marginTop:'0px',marginBottom:'0px',lineHeight:'0'},pose:{position:'static',width:null,height:null}},img1:{type:'image',src:src[1].replace(/&amp;/g,'&'),style:{width:'100%'}}};
+}
+module.exports={compile,component};
