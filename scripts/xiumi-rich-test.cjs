@@ -8,7 +8,7 @@ async function test(){
   const ctx=b.contexts()[0];
   const {native,matches}=require('./xiumi-rich.cjs');
   const img='<img src="//img.xiumi.us/example.jpg">',txt='<p>one</p>';
-  for(const [kind,body] of Object.entries({double:img.repeat(2),triple:img.repeat(3),'image-text':img+txt,'text-image':txt+img,chapter:txt,divider:'',card:txt,'svg-fade':img.repeat(4)})){
+  for(const [kind,body] of Object.entries({overlay:img+txt+txt,double:img.repeat(2),triple:img.repeat(3),'image-text':img+txt,'text-image':txt+img,chapter:txt,divider:'',card:txt,'svg-fade':img.repeat(4)})){
     const input=`<section data-xiumi="${kind}">${body}</section>`;
     const c=native((await compile(ctx,input,true)).slots[0]);
     const d=structuredClone(c);
@@ -19,6 +19,16 @@ async function test(){
     assert.ok(!matches(c,d));
   }
   await assert.rejects(compile(ctx,'<section data-xiumi="double"></section>',true),/Invalid native/);
+  await assert.rejects(compile(ctx,`<section data-xiumi="overlay" data-x="99">${img+txt}</section>`,true),/offset/);
+  const slot=(await compile(ctx,`<section data-xiumi="template" data-id="10">${txt+img}</section>`,true)).slots[0];
+  const matrix=native({kind:'text-image',cells:[{text:'<p>old</p>'},{src:'//img.xiumi.us/old.jpg'}]});
+  const matrices=new Map([[10,[matrix]]]);
+  const {fill}=require('./xiumi-rich.cjs');
+  const [copy]=fill(slot,matrices);
+  assert.equal(copy.col1.items[0].txt1.text,txt);
+  assert.equal(copy.col2.items[0].img1.src,'//img.xiumi.us/example.jpg');
+  assert.equal(matrix.col1.items[0].txt1.text,'<p>old</p>');
+  assert.throws(()=>fill({...slot,cells:slot.cells.concat(slot.cells)},matrices),/Too many/);
   await assert.rejects(compile(ctx,'<section data-xiumi="divider"></section>',false),/top-level/);
   const sample='<style>@keyframes move{from{transform:translateX(0px)}to{transform:translateX(80px)}}p{animation:move 2s linear infinite}</style><p>motion</p><svg><defs><linearGradient id="a"/></defs><rect fill="url(#a)"/></svg><img src="//img.xiumi.us/example.jpg" style="width:100%">';
   const r=await compile(ctx,sample,true);

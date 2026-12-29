@@ -1,10 +1,14 @@
 # 示例
 
+## 元旦系列复现
+
+[new-year.html](new-year.html) 通过 ID 引用侧栏已加载的 19 个「新年季」模板，不附模板包。保持秀米编辑器打开，确认相应模板在侧栏中；将下方命令的文件名替换为 `new-year.html`。预期 26 个模板顶层组件，另有开头、叠字和结尾，共 29 个。89535 替换编号、正文与图片，其余按原样引用。推荐列表会轮换，缺少模板时中止；不要在正式稿上尝试。复杂模板不支持 `sync`，保留源文件与秀米副本。
+
 ## 原生布局与动效展示
 
 [native-showcase.html](native-showcase.html) 是迁移源文件，直接在浏览器打开不会生成秀米组件。它引用秀米基础模板的四张公开编号示意图，依赖网络，未打包第三方原图。仅用于演示，正式使用请替换为有权使用的图片。
 
-先用自己的测试稿 ID 替换 `YOUR_TEST_ID`。第一条只预检，预期 22 个顶层组件、两段内嵌动画和一个 `svg-fade`。**第二条会覆盖该测试稿正文**，请先备份并确认目标。两条均禁止上传。
+先用自己的测试稿 ID 替换 `YOUR_TEST_ID`。第一条只预检，预期 24 个顶层组件、两段内嵌动画、一个 `svg-fade` 和一个 `overlay`（背景图上放两段独立文字）。**第二条会覆盖该测试稿正文**，请先备份并确认目标。两条均禁止上传。
 
 ```bash
 node scripts/xiumi.cjs migrate --paper YOUR_TEST_ID --html examples/native-showcase.html --native --no-upload --only-html
