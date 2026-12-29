@@ -6,13 +6,14 @@
 
 ## 原生布局与动效展示
 
-[native-showcase.html](native-showcase.html) 是迁移源文件，直接在浏览器打开不会生成秀米组件。它引用秀米基础模板的四张公开编号示意图，依赖网络，未打包第三方原图。仅用于演示，正式使用请替换为有权使用的图片。
+[native-showcase.html](native-showcase.html) 是迁移源文件，直接在浏览器打开不会生成秀米组件。配图是仓库自带、代码绘制的四张示例插画（[illus/](illus/)，带「图1–图4」序号标签），不是第三方素材，可放心替换成自己的图。
 
-先用自己的测试稿 ID 替换 `YOUR_TEST_ID`。第一条只预检，预期 24 个顶层组件、两段内嵌动画、一个 `svg-fade` 和一个 `overlay`（背景图上放两段独立文字）。**第二条会覆盖该测试稿正文**，请先备份并确认目标。两条均禁止上传。
+先用自己的测试稿 ID 替换 `YOUR_TEST_ID`。第一条把插画传进自己的图库（占 4 个名额，映射写进 `image-map.json`，重跑不重复传）；第二条只预检，预期 24 个顶层组件、两段内嵌动画、一个 `svg-fade` 和一个 `overlay`（背景图上放两段独立文字）；**第三条会覆盖该测试稿正文**，请先备份并确认目标。
 
 ```bash
-node scripts/xiumi.cjs migrate --paper YOUR_TEST_ID --html examples/native-showcase.html --native --no-upload --only-html
-node scripts/xiumi.cjs migrate --paper YOUR_TEST_ID --html examples/native-showcase.html --native --no-upload
+node scripts/xiumi.cjs upload --dir examples/illus --map image-map.json
+node scripts/xiumi.cjs migrate --paper YOUR_TEST_ID --html examples/native-showcase.html --native --map image-map.json --only-html
+node scripts/xiumi.cjs migrate --paper YOUR_TEST_ID --html examples/native-showcase.html --native --map image-map.json
 node scripts/xiumi-layout.cjs listpreview --paper YOUR_TEST_ID --width 375 --out lp-demo.png
 ```
 
