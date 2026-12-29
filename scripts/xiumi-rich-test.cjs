@@ -6,6 +6,20 @@ const {chromium}=require(process.env.XIUMI_PW || require.resolve('playwright-cor
 async function test(){
   const b=await chromium.connectOverCDP('http://127.0.0.1:9334');
   const ctx=b.contexts()[0];
+  const {native,matches}=require('./xiumi-rich.cjs');
+  const img='<img src="//img.xiumi.us/example.jpg">',txt='<p>one</p>';
+  for(const [kind,body] of Object.entries({double:img.repeat(2),triple:img.repeat(3),'image-text':img+txt,'text-image':txt+img,chapter:txt,divider:'',card:txt,'svg-fade':img.repeat(4)})){
+    const input=`<section data-xiumi="${kind}">${body}</section>`;
+    const c=native((await compile(ctx,input,true)).slots[0]);
+    const d=structuredClone(c);
+    assert.ok(matches(c,d));
+    if(kind==='svg-fade')d.col1.items[1].col1.svgAnim[0].animationItems=[];
+    else if(kind==='divider')delete d.line1;
+    else d.col1.items=[];
+    assert.ok(!matches(c,d));
+  }
+  await assert.rejects(compile(ctx,'<section data-xiumi="double"></section>',true),/Invalid native/);
+  await assert.rejects(compile(ctx,'<section data-xiumi="divider"></section>',false),/top-level/);
   const sample='<style>@keyframes move{from{transform:translateX(0px)}to{transform:translateX(80px)}}p{animation:move 2s linear infinite}</style><p>motion</p><svg><defs><linearGradient id="a"/></defs><rect fill="url(#a)"/></svg><img src="//img.xiumi.us/example.jpg" style="width:100%">';
   const r=await compile(ctx,sample,true);
   assert.equal(r.parts.length,3);assert.equal(r.converted,1);assert.match(r.parts[1],/url\(#a\)/);assert.equal(component(r.parts[2]).img1.type,'image');

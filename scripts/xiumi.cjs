@@ -706,7 +706,8 @@ async function main() {
     const dir = path.dirname(htmlPath);
     const source = fs.readFileSync(htmlPath, 'utf8');
     const rich = require('./xiumi-rich.cjs');
-    const useRich = !A.legacy && (A.native || /<style\b|<svg\b|@keyframes|animation\s*[:-]|<script\b|<link\b/i.test(source));
+    if(A.legacy && /data-xiumi\s*=/i.test(source))throw Error('Native markers require native mode');
+    const useRich = !A.legacy && (A.native || /data-xiumi\s*=/i.test(source) || /<style\b|<svg\b|@keyframes|animation\s*[:-]|<script\b|<link\b/i.test(source));
     const compiled = useRich ? await rich.compile(ctx, source, !A['no-split']) : null;
     const frag = compiled ? compiled.parts.join('') : toFragment(source);
     let map = {};
@@ -763,8 +764,9 @@ async function main() {
       finish(3);
     }
     const parts = compiled ? compiled.parts.map(part => plan.reduce((s, pl) => pl.url ? s.split(pl.ref).join(pl.url) : s, part)) : (A['no-split'] ? [outHtmlStr] : buildSplitChunks(outHtmlStr));
-    const chunks = A.legacy ? null : parts.map(s => A['no-split'] ? s : rich.component(s));
-    out.migrate.components = (chunks || parts).map(c => c.img1 ? 'image' : /<svg\b/i.test(c) ? 'svg-text' : 'text');
+    const slots=compiled?.slots||[];
+    const chunks = A.legacy ? null : parts.map((s,i) => slots[i] ? rich.native(slots[i],plan) : A['no-split'] ? s : rich.component(s));
+    out.migrate.components = (chunks || parts).map((c,i) => slots[i]?.kind || (c.img1 ? 'image' : /<svg\b/i.test(c) ? 'svg-text' : 'text'));
     say('components='+JSON.stringify(out.migrate.components)+' converted='+ (compiled?.converted || 0)+' animations='+(compiled?.animations || 0));
     if (A['only-html']) finish(0);
     await doInject(ctx, A.paper, outHtmlStr, { cell: A.cell, noclick: !!A.noclick, keep: !!A.keep, split: !A['no-split'], chunks });
@@ -934,7 +936,11 @@ async function pageInjectSplit(p, chunks, cellIndex) {
     if (base?._comp?.tplId !== 'paper-cp:header/1-txt-normal') base=null;
     const next = chunks.map(c => {
       if (typeof c === 'string') return mk(c);
-      c._comp._$uuid='comp-'+Math.random().toString(36).slice(2);
+      function renew(item){
+        item._comp._$uuid='comp-'+Math.random().toString(36).slice(2);
+        for(const cell of Object.values(item))cell?.items?.forEach(renew);
+      }
+      renew(c);
       return c;
     });
     if (!next.length) return {ok:false,why:'Empty migration'};
@@ -991,7 +997,7 @@ async function verifyPersist(p, paperId, html, chunks) {
   return {
     ok: items.length > 0 && stuck.length === 0 && (chunks ? items.length === chunks.length && chunks.every((c,i) => {
       const it = items[i];
-      if (c.img1) return it.img1?.src?.replace(/^https?:/,'') === c.img1.src.replace(/^https?:/,'');
+      if (c._comp) return require('./xiumi-rich.cjs').matches(c,it);
       const signature = s => JSON.stringify([s.replace(/<[^>]+>|&nbsp;|\s/g,''), (s.match(/<img\b/gi)||[]).length, (s.match(/<animate(?:Motion|Transform)?\b/gi)||[]).length]);
       return !!it.txt1 && signature(it.txt1.text) === signature(c);
     }) : found.length === probe.length),

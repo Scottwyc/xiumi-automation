@@ -371,7 +371,7 @@ migration.description += ' 支持 SVG SMIL、部分 CSS 透明度/平移/旋转/
 async function handle(msg) {
   const method = msg.method, id = msg.id;
   if (method === "initialize") {
-    respond(id, { protocolVersion: (msg.params && msg.params.protocolVersion) || PROTOCOL_VERSION, capabilities: { tools: {} }, serverInfo: { name: "xiumi", version: "1.0.0" } });
+    respond(id, { protocolVersion: (msg.params && msg.params.protocolVersion) || PROTOCOL_VERSION, capabilities: { tools: {} }, serverInfo: { name: "xiumi", version: require("../package.json").version } });
   } else if (method === "notifications/initialized" || method === "initialized") {
     // 通知，无需响应
   } else if (method === "tools/list") {
