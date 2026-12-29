@@ -1,0 +1,30 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {compile,component}=require('./xiumi-rich.cjs');
+const path=require('node:path');
+const {chromium}=require(process.env.XIUMI_PW || require.resolve('playwright-core',{paths:[__dirname,path.resolve(__dirname,'../../../lib')]}));
+async function test(){
+  const b=await chromium.connectOverCDP('http://127.0.0.1:9334');
+  const ctx=b.contexts()[0];
+  const sample='<style>@keyframes move{from{transform:translateX(0px)}to{transform:translateX(80px)}}p{animation:move 2s linear infinite}</style><p>motion</p><svg><defs><linearGradient id="a"/></defs><rect fill="url(#a)"/></svg><img src="//img.xiumi.us/example.jpg" style="width:100%">';
+  const r=await compile(ctx,sample,true);
+  assert.equal(r.parts.length,3);assert.equal(r.converted,1);assert.match(r.parts[1],/url\(#a\)/);assert.equal(component(r.parts[2]).img1.type,'image');
+  const p=await ctx.newPage();
+  try{await p.setContent(r.parts[0]);const dx=await p.evaluate(()=>{const svg=document.querySelector('svg'),g=svg.querySelector('g');svg.pauseAnimations();svg.setCurrentTime(0);const x=g.getBoundingClientRect().x;svg.setCurrentTime(1);return g.getBoundingClientRect().x-x});assert.ok(Math.abs(dx-40)<1,'translation '+dx)}finally{await p.close()}
+  await assert.rejects(compile(ctx,'<script>throw 1</script>',true),/Unsupported active/);
+  await assert.rejects(compile(ctx,'<p style="animation:missing 1s infinite">bad</p>',true),/Missing/);
+  assert.equal((await compile(ctx,'<p>a</p><p>b</p>',false)).parts.length,1);
+  const combo=await compile(ctx,'<style>@keyframes spin{from{transform:rotate(0deg) scale(1)}to{transform:rotate(180deg) scale(2)}}p{animation:spin 2s linear infinite}</style><p>spin</p>',true);
+  const page=await ctx.newPage();
+  try {
+    await page.setContent(combo.parts[0]);
+    const matrix=await page.evaluate(()=>{
+      const svg=document.querySelector('svg');svg.pauseAnimations();svg.setCurrentTime(1);
+      const {a,b,c,d}=svg.querySelector('g').getCTM();return [a,b,c,d];
+    });
+    assert.ok(matrix.every((v,i)=>Math.abs(v-[0,1.5,-1.5,0][i])<0.01),String(matrix));
+  } finally {await page.close()}
+  assert.equal(component('<p><img src="https://example.org/a.jpg" style="width:100%"></p>').img1.type,'image');
+  console.log('PASS: rotation + scale, translation, SVG gradient, native images, script refusal, missing keyframes, no-split');
+}
+test().then(()=>process.exit(0),e=>{console.error(e);process.exit(1)});

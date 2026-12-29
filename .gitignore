@@ -5,6 +5,8 @@ Thumbs.db
 
 # 本地运行产物
 scratch/
+cookies*.json
+.xiumi-profile/
 *.log
 preview-*.png
 lp-*.png

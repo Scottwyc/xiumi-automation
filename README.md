@@ -1,8 +1,36 @@
-# xiumi-automation
+# 秀米助手 · 让你的 AI 帮你排公众号推文
 
-用 CDP 接管一个**已经登录**的浏览器，把本地 HTML 原样搬进秀米（xiumi.us）的公众号图文编辑器，并能在命令行或 MCP 里完成改稿、验版、传图、设封面、另存给其他账号。
+把写好的文章和配图交给 AI，让它排版、放进秀米草稿、发回手机预览。你可以在秀米里接着改，不需要学 HTML。
 
-写给需要批量做公众号排版的人，也写给愿意让 AI agent 代劳的人。
+**适用条件**：一台装有 Chrome 或 Edge 的电脑，以及能在本机执行命令、支持本地 MCP 的 AI 客户端。MCP 就是让 AI 调用本机工具的连接方式。只有网页聊天窗口、不能访问电脑的 AI 无法直接安装。
+
+## 第一次用？复制这段给你的 AI
+
+```text
+请帮我安装秀米助手：https://github.com/Scottwyc/xiumi-automation
+请使用默认的 main 分支，先读根目录 AGENTS.md，确认我用的 AI 客户端。
+帮我检查环境、生成本机配置。改配置前先告诉我改哪个文件，等我确认；不要覆盖其他工具。
+需要扫码时停下来叫我。重连后请从客户端实际调用 xiumi 的 ping 和 status。
+这次只安装和检查，不要新建、修改、上传或发送任何内容。用一句话告诉我下一步做什么。
+```
+
+**你需要做的事**：确认安装位置和配置变更 → 在专用浏览器里自己扫码 → 按提示重启 AI 客户端。不要把密码、Cookie、验证码发给 AI。
+
+## 安装后，试着这样说
+
+**只看效果，不改稿**
+
+> 我把秀米稿件链接发给你。请只读打开「我的图文」列表预览，给我 375px 截图，检查图片是否并排、文字有没有截断。不要保存。
+
+**准备一篇新稿**
+
+> 我没有 HTML。请根据我发的文章和图片，在本地排一个手机版给我看。等我确认版式、目标草稿和需要上传的图片后，再迁移到秀米。不要发布或转存。
+
+**遇到问题**：AI 找不到工具，先重连客户端；显示未登录，在专用窗口扫码；连不上浏览器，让 AI 运行 `npm run doctor`。不要重复新建草稿。
+
+[给 AI 的安装步骤](AGENTS.md) · [自己安装](#快速开始) · [现成示例](examples/) · [技术文档](docs/)
+
+以下是给想自己操作或二次开发的读者看的。
 
 ---
 
@@ -17,6 +45,15 @@
 3. 用**真实鼠标**点一下那个单元格，再按 `Ctrl+S`。
 
 第 3 步不是装饰。秀米新建稿的正文先落在 `layers[0]._qiBlock.items`（快速输入块），而编辑器和「我的图文」列表预览都只渲染 `comps.items`。只有真实的鼠标点击才会把内容升级成正式组件。跳过它，你会得到「注入成功、接口 200、预览一片空白」。
+
+## 动效与可编辑组件
+
+`migrate` 默认自动识别 SVG、内嵌样式表和通栏图片。CLI `--native` / MCP `mode: "native"` 强制按 DOM 分块；`--legacy` / `mode: "legacy"` 回退旧版，会丢失头部样式。建议先 `--only-html` 预检组件清单（不上传、不写稿），仅处理可信 HTML。
+
+- 独立通栏图可在图库直接换图。复杂图文保留在文本块内，不承诺每一层都能拆开。
+- SVG SMIL 可保留；简单块的 CSS 透明度、平移、旋转、缩放按 375px 采样转 SVG，不是原生动画面板。脚本、外链样式、斜切、3D 和复杂交互不支持。
+- `listpreview` 输出多帧 `motion`，文案 PASS 不代表动画在播放。微信端还需另验。`body` / `sync` 按顺序还原支持的组件，未知模板中止；另存同步结果，勿覆盖原始 CSS。
+- 连接 CDP 后运行 `node scripts/xiumi-rich-test.cjs` 做浏览器回归，不需要登录或写稿。
 
 ## 能做什么
 
@@ -57,8 +94,8 @@
 - 一个 Chrome / Edge，带远程调试端口启动，例如：
 
 ```bash
-# Windows（先完全退出浏览器再执行）
-"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --remote-debugging-port=9334 --user-data-dir="%USERPROFILE%\.xiumi-profile"
+# Windows（在 cmd 中执行，不必关闭日常浏览器）
+"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --remote-debugging-address=127.0.0.1 --remote-debugging-port=9334 --user-data-dir="%USERPROFILE%\.xiumi-profile" https://xiumi.us/
 ```
 
 ```bash
@@ -73,14 +110,16 @@
 ```bash
 git clone https://github.com/Scottwyc/xiumi-automation.git
 cd xiumi-automation
-npm install
-node scripts/xiumi.cjs status      # 应打印 /api/user/info，200 表示已登录
+npm install --ignore-scripts
+npm run --silent setup  # 只输出本机配置，按下节接入客户端
+npm run doctor          # 检查工具和登录态，不写稿
 ```
 
 跑一篇：
 
 ```bash
-node scripts/xiumi.cjs new                        # 记下返回的 show_id
+# 先在秀米手动新建并保存空白稿，把下面的 <id> 换成编辑链接中 /for/ 后面的数字。
+# 如用 new 得到空 ID，请在同一窗口先保存，不要再新建。示例可能上传图片并覆盖该稿。
 node scripts/xiumi.cjs migrate --paper <id> --html examples/sample-post.html --map image-map.json
 node scripts/xiumi-layout.cjs listpreview --paper <id> --check-file examples/check.txt --out lp.png
 ```

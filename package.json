@@ -25,6 +25,8 @@
     "xiumi-mcp": "scripts/xiumi_mcp_server.cjs"
   },
   "scripts": {
+    "setup": "node scripts/setup.cjs",
+    "doctor": "node scripts/setup.cjs --doctor",
     "selftest": "node scripts/xiumi_mcp_selftest.cjs"
   },
   "dependencies": {
