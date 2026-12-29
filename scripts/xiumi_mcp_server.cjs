@@ -16,8 +16,7 @@ const CLI = {
   core: path.join(DIR, "xiumi.cjs"),
   layout: path.join(DIR, "xiumi-layout.cjs"),
 };
-// 临时产物（body 正文、预览截图）落这里，避免污染工作区；路径全 ASCII，绕开 cmd 中文路径问题
-const SCRATCH = "C:\\Users\\WYC\\.qwen\\scratch";
+const SCRATCH = process.env.XIUMI_SCRATCH || path.join(require('os').tmpdir(), 'xiumi-automation');
 
 // ---------- JSON-RPC over stdio ----------
 // qwen 客户端用换行分隔的 JSON（每条一行，UTF-8），不是 LSP 的 Content-Length 头。
@@ -87,7 +86,7 @@ const HANDLERS = {
     const j = r.json || {};
     return {
       text: "logged_in=" + j.logged_in + " status=" + j.status + "\n" +
-        clip(j.info, 600) + "\n---\nexit=" + r.code + (r.stderr ? "\nstderr:" + clip(r.stderr, 300) : ""),
+        (j.logged_in ? '已登录' : j.status === 401 ? '请在专用浏览器登录秀米' : '请检查浏览器调试端口和秀米页面') + '\nexit=' + r.code,
       isError: r.code !== 0 || !j.ok,
     };
   },

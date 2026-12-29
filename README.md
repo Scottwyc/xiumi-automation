@@ -1,8 +1,36 @@
-# xiumi-automation
+# 秀米助手 · 让你的 AI 帮你排公众号推文
 
-用 CDP 接管一个**已经登录**的浏览器，把本地 HTML 原样搬进秀米（xiumi.us）的公众号图文编辑器，并能在命令行或 MCP 里完成改稿、验版、传图、设封面、另存给其他账号。
+把写好的文章和配图交给 AI，让它排版、放进秀米草稿、发回手机预览。你可以在秀米里接着改，不需要学 HTML。
 
-写给需要批量做公众号排版的人，也写给愿意让 AI agent 代劳的人。
+**适用条件**：一台装有 Chrome 或 Edge 的电脑，以及能在本机执行命令、支持本地 MCP 的 AI 客户端。MCP 就是让 AI 调用本机工具的连接方式。只有网页聊天窗口、不能访问电脑的 AI 无法直接安装。
+
+## 第一次用？复制这段给你的 AI
+
+```text
+请帮我安装秀米助手：https://github.com/Scottwyc/xiumi-automation/tree/feat/native-motion
+请使用链接对应的 feat/native-motion 分支，先读根目录 AGENTS.md，确认我用的 AI 客户端。
+帮我检查环境、生成本机配置。改配置前先告诉我改哪个文件，等我确认；不要覆盖其他工具。
+需要扫码时停下来叫我。重连后请从客户端实际调用 xiumi 的 ping 和 status。
+这次只安装和检查，不要新建、修改、上传或发送任何内容。用一句话告诉我下一步做什么。
+```
+
+**你需要做的事**：确认安装位置和配置变更 → 在专用浏览器里自己扫码 → 按提示重启 AI 客户端。不要把密码、Cookie、验证码发给 AI。
+
+## 安装后，试着这样说
+
+**只看效果，不改稿**
+
+> 我把秀米稿件链接发给你。请只读打开「我的图文」列表预览，给我 375px 截图，检查图片是否并排、文字有没有截断。不要保存。
+
+**准备一篇新稿**
+
+> 我没有 HTML。请根据我发的文章和图片，在本地排一个手机版给我看。等我确认版式、目标草稿和需要上传的图片后，再迁移到秀米。不要发布或转存。
+
+**遇到问题**：AI 找不到工具，先重连客户端；显示未登录，在专用窗口扫码；连不上浏览器，让 AI 运行 `npm run doctor`。不要重复新建草稿。
+
+[给 AI 的安装步骤](AGENTS.md) · [自己安装](#快速开始) · [现成示例](examples/) · [技术文档](docs/)
+
+以下是给想自己操作或二次开发的读者看的。
 
 ---
 
@@ -66,8 +94,8 @@
 - 一个 Chrome / Edge，带远程调试端口启动，例如：
 
 ```bash
-# Windows（先完全退出浏览器再执行）
-"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --remote-debugging-port=9334 --user-data-dir="%USERPROFILE%\.xiumi-profile"
+# Windows（在 cmd 中执行，不必关闭日常浏览器）
+"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --remote-debugging-address=127.0.0.1 --remote-debugging-port=9334 --user-data-dir="%USERPROFILE%\.xiumi-profile" https://xiumi.us/
 ```
 
 ```bash
@@ -80,16 +108,18 @@
 安装与自检：
 
 ```bash
-git clone https://github.com/Scottwyc/xiumi-automation.git
+git clone -b feat/native-motion https://github.com/Scottwyc/xiumi-automation.git
 cd xiumi-automation
-npm install
-node scripts/xiumi.cjs status      # 应打印 /api/user/info，200 表示已登录
+npm install --ignore-scripts
+npm run --silent setup  # 只输出本机配置，按下节接入客户端
+npm run doctor          # 检查工具和登录态，不写稿
 ```
 
 跑一篇：
 
 ```bash
-node scripts/xiumi.cjs new                        # 记下返回的 show_id
+# 先在秀米手动新建并保存空白稿，把下面的 <id> 换成编辑链接中 /for/ 后面的数字。
+# 如用 new 得到空 ID，请在同一窗口先保存，不要再新建。示例可能上传图片并覆盖该稿。
 node scripts/xiumi.cjs migrate --paper <id> --html examples/sample-post.html --map image-map.json
 node scripts/xiumi-layout.cjs listpreview --paper <id> --check-file examples/check.txt --out lp.png
 ```

@@ -21,17 +21,18 @@ const BASE = "https://xiumi.us";
 
 // playwright-core 解析顺序（写死版本号路径是雷，qwen 一升级就失效）：
 // 1) 环境变量 XIUMI_PW 显式指定
-// 2) 我们自己的固定目录 C:\Users\WYC\.qwen\lib —— 路径无版本号，不吃 qwen 升级
-//    装法：npm install --prefix "C:\Users\WYC\.qwen\lib" playwright-core@1.62.1
+// 2) 项目依赖，其次是当前用户的共享安装
 // 3) 兜底：运行时 glob qwen bundled 里版本最高的那份（绝不写死版本目录）
 function findPlaywright() {
   if (process.env.XIUMI_PW) {
     try { require(process.env.XIUMI_PW); return process.env.XIUMI_PW; } catch (e) { /* 往下兜底 */ }
   }
-  const stable = "C:\\Users\\WYC\\.qwen\\lib\\node_modules\\playwright-core";
-  if (fs.existsSync(path.join(stable, "package.json"))) return stable;
-
-  const root = "C:\\Users\\WYC\\.qwen\\updates\\npm";
+  const local = path.resolve(__dirname, '../node_modules/playwright-core');
+  if (fs.existsSync(path.join(local, 'package.json'))) return local;
+  const home = path.join(require('os').homedir(), '.qwen');
+  const stable = path.join(home, 'lib/node_modules/playwright-core');
+  if (fs.existsSync(path.join(stable, 'package.json'))) return stable;
+  const root = path.join(home, 'updates/npm');
   let best = null;
   let hits = [];
   try {
@@ -43,7 +44,7 @@ function findPlaywright() {
     if (!best || rank > best.rank) best = { dir: h, rank: rank };
   }
   if (best) return best.dir;
-  throw new Error("找不到 playwright-core。装一份到固定目录：npm install --prefix \"C:\\Users\\WYC\\.qwen\\lib\" playwright-core@1.62.1");
+  throw new Error('找不到 playwright-core，请在仓库根目录运行 npm install --ignore-scripts');
 }
 
 const out = { ok: true, cmd: process.argv[2] || "status", log: [] };
@@ -105,7 +106,7 @@ async function openPaper(ctx, id) {
   return p;
 }
 // ============ 本地 HTML 秀米化（迁移用）============
-const SCRATCH = "C:\\Users\\WYC\\.qwen\\scratch";
+const SCRATCH = process.env.XIUMI_SCRATCH || path.join(require('os').tmpdir(), 'xiumi-automation');
 function stamp() { return new Date().toISOString().replace(/[:.]/g, "-"); }
 function scratchFile(name) { try { fs.mkdirSync(SCRATCH, { recursive: true }); } catch (e) { } return path.join(SCRATCH, name); }
 
